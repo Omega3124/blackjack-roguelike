@@ -18,8 +18,8 @@ export class BlackjackGame {
   private lastDrawnCard: Card | null = null;
   
 
-  constructor(seed: string | number = Date.now()) {
-    this.deck = new Deck(seed);
+  constructor(seed: string | number = Date.now(), deck?: Deck) {
+    this.deck = deck ?? new Deck(seed);
     this.state = { state: 'idle' };
   }
 
@@ -60,7 +60,7 @@ export class BlackjackGame {
     if (floor <= 5) this.dealerStandThreshold = 17;      // 1: обычный
     else if (floor <= 10) this.dealerStandThreshold = 18; // 2: сложнее
     else if (floor <= 15) this.dealerStandThreshold = 19; // 3: хардкор
-    else this.dealerStandThreshold = 20;                  // 4+: эксперт
+    else this.dealerStandThreshold = 20;
   }
 
   isMoonActive(): boolean {
@@ -95,7 +95,6 @@ export class BlackjackGame {
       return;
     }
 
-    this.deck.shuffle();
     const playerHand: Card[] = [this.deck.draw(), this.deck.draw()];
     const dealerHand: Card[] = [this.deck.draw(), this.deck.draw()];
 
@@ -619,7 +618,6 @@ export class BlackjackGame {
     this.moonActive = false;
     this.magicianActive = false;
     this.lastDrawnCard = null;
-    this.deck.reset();
     this.dealerStandThreshold = 17;
   }
 }

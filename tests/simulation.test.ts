@@ -5,30 +5,31 @@ import { calculateHandScore } from '../src/core/hand';
 
 describe('Симуляция баланса', () => {
   it('Без перков: средний забег длится 5-15 игр', () => {
-    const results: number[] = [];
-    for (let seed = 0; seed < 100; seed++) {
-      const rm = createRunManager();
-      let games = 0;
-      while (rm.isRunActive() && games < 100 && rm.getHp() >= 10) {
-        const game = new BlackjackGame(seed + games);
-        game.startGame(10, rm.getHp(), []);
-        game.deal();
-        if (game.getState().state !== 'gameOver') {
-          game.playerTurn();
-          game.stand();
-        }
-        const payout = game.getPayout();
-        const stake = game.getTotalStake();
-        rm.updateHp(payout - stake);
-        rm.advanceFloor();
-        games++;
+  const results: number[] = [];
+  for (let seed = 0; seed < 100; seed++) {
+    const rm = createRunManager();
+    let games = 0;
+    while (rm.isRunActive() && games < 100 && rm.getHp() >= 10) {
+      const game = new BlackjackGame(seed + games);
+      game.startGame(10, rm.getHp(), []);
+      game.deal();
+      if (game.getState().state !== 'gameOver') {
+        game.playerTurn();
+        game.stand();
       }
-      results.push(games);
+      const payout = game.getPayout();
+      const stake = game.getTotalStake();
+      const hpChange = payout - stake;
+      rm.updateHp(hpChange);
+      rm.advanceFloor();
+      games++;
     }
-    const avg = results.reduce((a, b) => a + b, 0) / results.length;
-    console.log(`Средняя длина забега без перков: ${avg.toFixed(1)} игр`);
-    expect(avg).toBeGreaterThan(3);
-    expect(avg).toBeLessThan(30);
+    results.push(games);
+  }
+  const avg = results.reduce((a, b) => a + b, 0) / results.length;
+  console.log(`Средняя длина забега без перков: ${avg.toFixed(1)} игр`);
+  expect(avg).toBeGreaterThan(3);
+  expect(avg).toBeLessThan(30);
   });
 
   it('С Justice: забег длиннее на 20-50%', () => {

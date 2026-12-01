@@ -4,8 +4,10 @@ import { createRunManager } from '../../src/roguelike/run';
 import { getRandomPerks, getRandomFoolEffect, getPerkById, type Perk } from '../../src/roguelike/perks';
 import { calculateHandScore } from '../../src/core/hand';
 import { GameTable } from './components/GameTable';
+import { Deck } from '../../src/core/deck';
 import { TarotCard } from './components/TarotCard';
 import { Login } from './components/Login';
+
 
 type Screen = 'main' | 'playing' | 'results';
 type Modal = 'none' | 'stats' | 'rules';
@@ -79,6 +81,9 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [logoutChoice, setLogoutChoice] = useState(true);
   const [showLogoutWarning, setShowLogoutWarning] = useState(true);
+
+  const [deck, setDeck] = useState<Deck>(() => new Deck(`run-${Date.now()}`));
+  const [smallBetStreak, setSmallBetStreak] = useState(0);
 
   // Загрузка настроек из БД
   useEffect(() => {
@@ -157,8 +162,10 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
   // ========== ЗАБЕГ ==========
   const startNewRun = () => {
     runManager.startNewRun();
+    setDeck(new Deck(`run-${Date.now()}`));
     setRunId(null);
     setCurrentBet(10);
+    setSmallBetStreak(0);
     setMessage('Забег начат! Выберите ставку HP.');
     saveRunToDb();
     forceUpdate(n => n + 1);
@@ -168,7 +175,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     const hp = runManager.getHp();
     if (bet <= 0 || bet > hp) return setMessage('Некорректная ставка');
     setCurrentBet(bet);
-    const ng = new BlackjackGame(`game-${Date.now()}`);
+    const ng = new BlackjackGame(`game-${Date.now()}`, deck);
     ng.setDealerDifficulty(runManager.getCurrentFloor());
     if (runManager.isMoonActive()) { ng.activateMoon(); runManager.setMoonActive(false); }
     const fid = runManager.getFoolEffect();
@@ -281,8 +288,8 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       hpChange -= 10;
       setMessage('Проклятие: -10 HP!');
     } else if (foolEffect === 'fool_max_hp') {
-      runManager.increaseMaxHp(10);
-      setMessage('Стойкость: +10 к макс. HP!');
+      runManager.heal(10);
+      setMessage('Стойкость: +10 HP!');
     } else if (foolEffect === 'fool_free_bet' && hpChange < 0) {
       hpChange = 0;
       setMessage('Бесплатная игра: HP не потеряно!');
@@ -297,6 +304,34 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       runManager.removePerk('the_magician');
     }
 
+    // риски
+    const maxHp = runManager.getMaxHp();
+    const hp = runManager.getHp();
+    const riskRatio = maxHp > 0 ? totalStake / maxHp : 0;
+    const isWin = st.result === 'playerWin' || st.result === 'blackjack';
+    const isRich = hp > maxHp * 0.5;
+
+    if (isWin) {
+      if (riskRatio >= 0.5) {
+        runManager.increaseMaxHp(5);
+        setMessage(prev => `${prev} | 🔥 Риск вознаграждён! +5 макс. HP`);
+      }
+      setSmallBetStreak(0);
+    } else {
+      if (riskRatio <= 0.2 && isRich) {
+        const newStreak = smallBetStreak + 1;
+        setSmallBetStreak(newStreak);
+        if (newStreak >= 2) {
+          runManager.decreaseMaxHp(5);
+          setSmallBetStreak(0);
+          setMessage(prev => `${prev} | 2 осторожные игры. -5 макс. HP`);
+        } else {
+          setMessage(prev => `${prev} | ⚠️ Осторожная игра ${newStreak}/2`);
+        }
+      } else {
+        setSmallBetStreak(0);
+      }
+    }
 
     const hpBefore = runManager.getHp();
     runManager.updateHp(hpChange);
@@ -326,6 +361,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     runManager.advanceFloor();
     if (runManager.isNewLocation()) {
       runManager.onNewLocation();
+      setSmallBetStreak(0);
       setMessage(`Локация ${runManager.getCurrentLocation()}! +10 HP, перки сброшены. Выберите карту таро.`);
       setAvailablePerks(getRandomPerks(3));
       setShowPerkSelection(true);
@@ -507,7 +543,11 @@ const cancelPerk = () => {
           {rs.foolEffectId && <div style={{ fontSize: '11px', marginTop: '2px', color: '#e91e63' }}>Эффект Шута активен</div>}
           {rs.moonActive && <div style={{ fontSize: '11px', marginTop: '2px', color: '#9b59b6' }}>Следующая ставка ×2</div>}
         </div>
-
+        {smallBetStreak > 0 && (
+          <div style={{ fontSize: '11px', marginTop: '2px', color: '#e67e22' }}>
+            ⚠️ Серия малых ставок: {smallBetStreak}/2
+          </div>
+        )}
         {screen === 'main' && !runManager.isRunActive() && (
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '28px', marginBottom: '20px' }}>Забег провален</div>
@@ -525,6 +565,17 @@ const cancelPerk = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: '420px', margin: '10px auto 0', fontSize: '12px', color: '#a0a0a0' }}><span>5 HP</span><span>{runManager.getHp()} HP</span></div>
             <button onClick={() => startGame(currentBet)} style={{ marginTop: '20px', padding: '15px 40px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold' }}>Начать игру ({currentBet} HP)</button>
             {runManager.isMoonActive() && <div style={{ marginTop: '15px', padding: '10px', background: '#9b59b6', borderRadius: '8px' }}>Реальная ставка: {currentBet * 2} HP</div>}
+            
+            {currentBet / runManager.getHp() >= 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#e74c3c', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>
+                Ва-банк! При победе +5 к макс. HP
+              </div>
+            )}
+            {currentBet / runManager.getHp() <= 0.2 && runManager.getHp() > runManager.getMaxHp() * 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#95a5a6', borderRadius: '8px', fontSize: '14px' }}>
+                Осторожная ставка. 2 проигрыша подряд = -5 макс. HP
+              </div>
+            )}
           </div>
         )}
 
@@ -719,6 +770,15 @@ const cancelPerk = () => {
                   'Шут: случайный эффект из 7 вариантов',
                   'Повешенный: поражение → ничья (одноразовое)',
                   'Луна: следующая ставка ×2',
+                ]}
+              />
+
+              <Section
+                title="Риск и награда"
+                lines={[
+                'Ставка ≥50% HP: при победе +5 к макс. HP',
+                'Ставка ≤20% HP (если HP >50%): 2 проигрыша подряд = -5 к макс. HP',
+                'Средние ставки: без штрафов и бонусов',
                 ]}
               />
               
