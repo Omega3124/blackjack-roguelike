@@ -1,13 +1,16 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { BlackjackGame } from '../../src/core/game';
-import { RunManager, createRunManager } from '../../src/roguelike/run';
-import { getRandomPerks, getRandomFoolEffect, type Perk } from '../../src/roguelike/perks';
+import { createRunManager } from '../../src/roguelike/run';
+import { getRandomPerks, getRandomFoolEffect, getPerkById, type Perk } from '../../src/roguelike/perks';
 import { calculateHandScore } from '../../src/core/hand';
 import { GameTable } from './components/GameTable';
+import { Deck } from '../../src/core/deck';
 import { TarotCard } from './components/TarotCard';
 import { Login } from './components/Login';
 
+
 type Screen = 'main' | 'playing' | 'results';
+type Modal = 'none' | 'stats' | 'rules';
 
 interface GameResult {
   result: string;
@@ -19,188 +22,217 @@ interface GameResult {
   dealerBust?: boolean;
 }
 
+interface Stats {
+  games: any;
+  runs: any;
+  perks: any;
+  cards: any;
+}
+
+// ============================================================
+// AUTH GATE
+// ============================================================
 function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
 
-  const handleLogin = (newToken: string, newUserId: number, newUsername: string) => {
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('userId', String(newUserId));
-    localStorage.setItem('username', newUsername);
-    setToken(newToken);
+  const handleLogin = (t: string, u: number, n: string) => {
+    localStorage.setItem('token', t);
+    localStorage.setItem('userId', String(u));
+    localStorage.setItem('username', n);
+    setToken(t);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('userId');
-    localStorage.removeItem('username');
+    localStorage.clear();
     setToken(null);
   };
 
-  if (!token) {
-    return <Login onLogin={handleLogin} />;
-  }
-
-  return <Game key={token} onLogout={handleLogout} />;
+  if (!token) return <Login onLogin={handleLogin} />;
+  return <Game key={token} token={token} onLogout={handleLogout} />;
 }
 
-function Game({ onLogout }: { onLogout: () => void }) {
+// ============================================================
+// GAME
+// ============================================================
+function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [screen, setScreen] = useState<Screen>('main');
+  const [modal, setModal] = useState<Modal>('none');
   const [lastResult, setLastResult] = useState<GameResult | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
 
   const [game, setGame] = useState<BlackjackGame | null>(null);
   const [runManager] = useState(() => createRunManager());
   const [message, setMessage] = useState('Начните новый забег!');
   const [, forceUpdate] = useState(0);
+
   const [showPerkSelection, setShowPerkSelection] = useState(false);
   const [availablePerks, setAvailablePerks] = useState<Perk[]>([]);
-  const [currentBet, setCurrentBet] = useState<number>(10);
+  const [currentBet, setCurrentBet] = useState(10);
   const [isDealerPlaying, setIsDealerPlaying] = useState(false);
 
   const [showFoolModal, setShowFoolModal] = useState(false);
   const [foolEffect, setFoolEffect] = useState<any>(null);
+  const [showPerkModal, setShowPerkModal] = useState(false);
+  const [pendingPerk, setPendingPerk] = useState<Perk | null>(null);
+
+  const [runId, setRunId] = useState<number | null>(null);
+  const [username] = useState<string | null>(() => localStorage.getItem('username'));
 
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [logoutChoice, setLogoutChoice] = useState<boolean>(true);
-  const [username] = useState<string | null>(() => localStorage.getItem('username'));
-  const [showLogoutWarning, setShowLogoutWarning] = useState<boolean>(() => {
-    const saved = localStorage.getItem('showLogoutWarning');
-    return saved !== 'false';
-  });
+  const [logoutChoice, setLogoutChoice] = useState(true);
+  const [showLogoutWarning, setShowLogoutWarning] = useState(true);
 
-  const saveLogoutSetting = (value: boolean) => {
-    setShowLogoutWarning(value);
-    localStorage.setItem('showLogoutWarning', String(value));
+  const [deck, setDeck] = useState<Deck>(() => new Deck(`run-${Date.now()}`));
+  const [smallBetStreak, setSmallBetStreak] = useState(0);
+
+  // Загрузка настроек из БД
+  useEffect(() => {
+    if (!token) return;
+    fetch('http://localhost:3001/api/settings', { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setShowLogoutWarning(d.showLogoutWarning))
+      .catch(() => {});
+  }, [token]);
+
+  const saveLogoutSetting = async (v: boolean) => {
+    setShowLogoutWarning(v);
+    try {
+      await fetch('http://localhost:3001/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ showLogoutWarning: v })
+      });
+    } catch {}
   };
 
   const handleLogoutClick = () => {
-    const currentFloor = runManager.getCurrentFloor();
-    if (currentFloor <= 1 || !showLogoutWarning) {
-      onLogout();
-      return;
-    }
+    if (runManager.getCurrentFloor() <= 1 || !showLogoutWarning) return onLogout();
     setShowLogoutConfirm(true);
     setLogoutChoice(true);
   };
 
   const confirmLogout = () => {
-    if (!logoutChoice) {
-      saveLogoutSetting(false);
-    }
+    if (!logoutChoice) saveLogoutSetting(false);
     setShowLogoutConfirm(false);
     onLogout();
   };
 
-  const cancelLogout = () => {
-    setShowLogoutConfirm(false);
+  // ========== СОХРАНЕНИЕ В БД ==========
+  const saveRunToDb = async () => {
+    const rs = runManager.getState();
+    const body = JSON.stringify({
+      currentFloor: rs.currentFloor,
+      maxFloors: 999,
+      hp: rs.hp,
+      maxHp: rs.maxHp,
+      perks: rs.perks,
+      usedPerks: rs.usedPerks,
+      status: rs.status,
+      gamesPlayed: rs.gamesPlayed,
+      gamesWon: rs.gamesWon,
+    });
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+    try {
+      if (runId) {
+        await fetch(`http://localhost:3001/api/runs/${runId}`, { method: 'PUT', headers, body });
+      } else {
+        const r = await fetch('http://localhost:3001/api/runs', { method: 'POST', headers, body });
+        if (r.ok) { const d = await r.json(); setRunId(d.id); }
+      }
+    } catch (e) { console.error(e); }
   };
 
+  const saveGameSession = async (result: string, hpB: number, hpA: number, bet: number, floor: number) => {
+    try {
+      await fetch('http://localhost:3001/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bet, hpBefore: hpB, hpAfter: hpA, result, floor, runId })
+      });
+    } catch (e) { console.error(e); }
+  };
+
+  const loadStats = async () => {
+    try {
+      const r = await fetch('http://localhost:3001/api/stats/detailed', { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) { setStats(await r.json()); setModal('stats'); }
+    } catch (e) { console.error(e); }
+  };
+
+  // ========== ЗАБЕГ ==========
   const startNewRun = () => {
     runManager.startNewRun();
+    setDeck(new Deck(`run-${Date.now()}`));
+    setRunId(null);
     setCurrentBet(10);
+    setSmallBetStreak(0);
     setMessage('Забег начат! Выберите ставку HP.');
+    saveRunToDb();
     forceUpdate(n => n + 1);
   };
 
   const startGame = (bet: number) => {
     const hp = runManager.getHp();
-    if (bet <= 0 || bet > hp) {
-      setMessage('Некорректная ставка');
-      return;
-    }
+    if (bet <= 0 || bet > hp) return setMessage('Некорректная ставка');
     setCurrentBet(bet);
-    const newGame = new BlackjackGame(`game-${Date.now()}`);
-
-    // Усложнение дилера по этажу
-    newGame.setDealerDifficulty(runManager.getCurrentFloor());
-
-    if (runManager.isMoonActive()) {
-      newGame.activateMoon();
-      runManager.setMoonActive(false);
-    }
-
-    const foolEffectId = runManager.getFoolEffect();
-    if (foolEffectId) {
-      newGame.applyFoolEffect(foolEffectId);
-      runManager.setFoolEffect(null);
-    }
-
-    newGame.startGame(bet, hp, runManager.getPerks());
-    newGame.deal();
-    const state = newGame.getState();
-
-    if (state.state === 'gameOver') {
-      showGameResults(newGame, state);
-      return;
-    }
-
-    newGame.playerTurn();
-    setGame(newGame);
+    const ng = new BlackjackGame(`game-${Date.now()}`, deck);
+    ng.setDealerDifficulty(runManager.getCurrentFloor());
+    if (runManager.isMoonActive()) { ng.activateMoon(); runManager.setMoonActive(false); }
+    const fid = runManager.getFoolEffect();
+    if (fid) { ng.applyFoolEffect(fid); runManager.setFoolEffect(null); }
+    if (runManager.getPerks().includes('the_magician') && !runManager.isPerkUsed('the_magician')) { ng.activateMagician(); }
+    ng.startGame(bet, hp, runManager.getPerks());
+    ng.deal();
+    const st = ng.getState();
+    if (st.state === 'gameOver') return showGameResults(ng, st);
+    ng.playerTurn();
+    setGame(ng);
     setScreen('playing');
     setMessage('Ваш ход!');
     forceUpdate(n => n + 1);
   };
 
+  // ========== ДЕЙСТВИЯ ==========
   const handleAction = (action: 'hit' | 'stand' | 'double' | 'split' | 'insurance' | 'reroll' | 'wheel') => {
     if (!game) return;
     try {
       if (action === 'reroll') {
-        const success = game.reroll();
-        if (success) {
+        if (game.reroll()) {
           runManager.usePerk('death');
-          setMessage('💀 Карты пересданы!');
+          setMessage('Карты пересданы!');
+          saveRunToDb();
           forceUpdate(n => n + 1);
-        } else {
-          setMessage('Ошибка: невозможно пересдать карты');
-        }
+        } else setMessage('Ошибка: пересдача недоступна');
         return;
       }
-
       if (action === 'wheel') {
-        const success = game.wheel();
-        if (success) {
+        if (game.wheel()) {
           runManager.usePerk('the_wheel');
-          setMessage('🎡 Карты заменены! Колода перетасована.');
+          setMessage('Карты заменены!');
+          saveRunToDb();
           forceUpdate(n => n + 1);
-        } else {
-          setMessage('Ошибка: Колесо недоступно');
-        }
+        } else setMessage('Ошибка: Колесо недоступно');
         return;
       }
-
-      switch (action) {
-        case 'hit':
-          game.hit();
-          break;
-        case 'stand':
-          game.stand();
-          break;
-        case 'double': {
-          const currentScore = getPlayerScore();
-          if (currentScore >= 17 && !window.confirm(`Double на ${currentScore}? Это рискованно!`)) {
-            return;
-          }
-          game.double();
-          break;
-        }
-        case 'split':
-          game.split();
-          break;
-        case 'insurance':
-          game.insurance();
-          break;
+      if (action === 'double') {
+        const sc = getPlayerScore();
+        if (sc >= 17 && !window.confirm(`Double на ${sc}? Рискованно!`)) return;
       }
-
-      const state = game.getState();
-
-      if (state.state === 'gameOver') {
-        showGameResults(game, state);
-      } else if (state.state === 'dealerTurn') {
+      switch (action) {
+        case 'hit': game.hit(); break;
+        case 'stand': game.stand(); break;
+        case 'double': game.double(); break;
+        case 'split': game.split(); break;
+        case 'insurance': game.insurance(); break;
+      }
+      const st = game.getState();
+      if (st.state === 'gameOver') {
+        showGameResults(game, st);
+      } else if (st.state === 'dealerTurn') {
         setIsDealerPlaying(true);
         setMessage('Ход дилера...');
         forceUpdate(n => n + 1);
-        setTimeout(() => {
-          dealerPlayStep(game);
-        }, 800);
+        setTimeout(() => dealerPlayStep(game), 800);
       } else {
         setMessage('Ваш ход!');
         forceUpdate(n => n + 1);
@@ -210,62 +242,107 @@ function Game({ onLogout }: { onLogout: () => void }) {
     }
   };
 
-  const dealerPlayStep = (currentGame: BlackjackGame) => {
-    const state = currentGame.getState();
-    if (state.state === 'gameOver') {
-      showGameResults(currentGame, state);
-      return;
-    }
-    if (state.state === 'dealerTurn') {
-      currentGame.stand();
-      const newState = currentGame.getState();
-      if (newState.state === 'gameOver') {
-        setTimeout(() => {
-          showGameResults(currentGame, newState);
-        }, 800);
-      } else {
-        setTimeout(() => {
-          dealerPlayStep(currentGame);
-        }, 800);
-      }
+  const dealerPlayStep = (g: BlackjackGame) => {
+    const st = g.getState();
+    if (st.state === 'gameOver') return showGameResults(g, st);
+    if (st.state === 'dealerTurn') {
+      g.stand();
+      const n = g.getState();
+      if (n.state === 'gameOver') setTimeout(() => showGameResults(g, n), 800);
+      else setTimeout(() => dealerPlayStep(g), 800);
     }
   };
 
-  const showGameResults = (currentGame: BlackjackGame, state: any) => {
-    const payout = currentGame.getPayout();
-    const totalStake = currentGame.getTotalStake();
+  const showGameResults = (g: BlackjackGame, st: any) => {
+    const payout = g.getPayout();
+    const totalStake = g.getTotalStake();
     let hpChange = payout - totalStake;
 
-    const playerScores = state.playerHands.map((h: any[]) => calculateHandScore(h).total);
-    const dealerScore = calculateHandScore(state.dealerHand).total;
-    const allBust = playerScores.every((s: number) => s > 21);
-    const dealerBust = dealerScore > 21;
+    const pScores = st.playerHands.map((h: any[]) => calculateHandScore(h).total);
+    const dScore = calculateHandScore(st.dealerHand).total;
+    const allBust = pScores.every((s: number) => s > 21);
+    const dealerBust = dScore > 21;
 
-    // ☀️ SUN: при bust дилера +5 max HP
-    if (dealerBust && currentGame.hasPerk('the_sun')) {
+    if (g.isTowerApplied() && !runManager.isPerkUsed('the_tower')) {
+      runManager.usePerk('the_tower');
+    }
+
+    if (dealerBust && g.hasPerk('the_sun') && !runManager.isPerkUsed('the_sun')) {
+      runManager.usePerk('the_sun');
       runManager.increaseMaxHp(5);
     }
 
-    // ⚖️ JUSTICE: при проигрыше -5 HP меньше, минимум -5
-    if (state.result === 'dealerWin' && currentGame.hasPerk('justice')) {
+    if (st.result === 'dealerWin' && g.hasPerk('justice')) {
       hpChange = Math.max(hpChange + 5, -5);
     }
 
-    // 🎁 fool_free_bet
-    if (hpChange < 0 && currentGame.getFoolEffectId() === 'fool_free_bet') {
-      hpChange = 0;
+    if (g.isHangedManUsed() && !runManager.isPerkUsed('the_hanged_man')) {
+      runManager.usePerk('the_hanged_man');
     }
 
+    const foolEffect = g.getFoolEffectId();
+    if (foolEffect === 'fool_heal') {
+      runManager.heal(10);
+      setMessage('Исцеление: +10 HP!');
+    } else if (foolEffect === 'fool_curse') {
+      hpChange -= 10;
+      setMessage('Проклятие: -10 HP!');
+    } else if (foolEffect === 'fool_max_hp') {
+      runManager.heal(10);
+      setMessage('Стойкость: +10 HP!');
+    } else if (foolEffect === 'fool_free_bet' && hpChange < 0) {
+      hpChange = 0;
+      setMessage('Бесплатная игра: HP не потеряно!');
+    }
+    if (g.getFoolEffectId()) {
+      runManager.removePerk('the_fool');
+      runManager.setFoolEffect(null);
+    }
+
+    if (g.isMagicianActive() && !runManager.isPerkUsed('the_magician')) {
+      runManager.usePerk('the_magician');
+      runManager.removePerk('the_magician');
+    }
+
+    // риски
+    const maxHp = runManager.getMaxHp();
+    const hp = runManager.getHp();
+    const riskRatio = maxHp > 0 ? totalStake / maxHp : 0;
+    const isWin = st.result === 'playerWin' || st.result === 'blackjack';
+    const isRich = hp > maxHp * 0.5;
+
+    if (isWin) {
+      if (riskRatio >= 0.5) {
+        runManager.increaseMaxHp(5);
+        setMessage(prev => `${prev} | 🔥 Риск вознаграждён! +5 макс. HP`);
+      }
+      setSmallBetStreak(0);
+    } else {
+      if (riskRatio <= 0.2 && isRich) {
+        const newStreak = smallBetStreak + 1;
+        setSmallBetStreak(newStreak);
+        if (newStreak >= 2) {
+          runManager.decreaseMaxHp(5);
+          setSmallBetStreak(0);
+          setMessage(prev => `${prev} | 2 осторожные игры. -5 макс. HP`);
+        } else {
+          setMessage(prev => `${prev} | ⚠️ Осторожная игра ${newStreak}/2`);
+        }
+      } else {
+        setSmallBetStreak(0);
+      }
+    }
+
+    const hpBefore = runManager.getHp();
     runManager.updateHp(hpChange);
 
+    saveGameSession(st.result, hpBefore, runManager.getHp(), currentBet, runManager.getCurrentFloor());
+    saveRunToDb();
+
     setLastResult({
-      result: state.result,
-      payout,
-      totalStake,
-      playerScore: playerScores[0],
-      dealerScore,
-      playerBust: allBust,
-      dealerBust,
+      result: st.result, payout, totalStake,
+      playerScore: pScores[0], dealerScore: dScore,
+      playerBust: allBust, dealerBust
     });
 
     setIsDealerPlaying(false);
@@ -276,450 +353,280 @@ function Game({ onLogout }: { onLogout: () => void }) {
 
   const continueAfterGame = () => {
     if (!runManager.isRunActive() || runManager.getHp() <= 0) {
+      runManager.getState().status = 'failed';
+      saveRunToDb();
       setScreen('main');
       return;
     }
-
     runManager.advanceFloor();
-    const newFloor = runManager.getCurrentFloor();
-
     if (runManager.isNewLocation()) {
       runManager.onNewLocation();
-      setMessage(`🏰 Локация ${runManager.getCurrentLocation()}! +10 HP, перки сброшены. Выберите карту таро.`);
+      setSmallBetStreak(0);
+      setMessage(`Локация ${runManager.getCurrentLocation()}! +10 HP, перки сброшены. Выберите карту таро.`);
       setAvailablePerks(getRandomPerks(3));
       setShowPerkSelection(true);
     } else {
-      setMessage(`Этаж ${newFloor}. Начинайте игру.`);
+      setMessage(`Этаж ${runManager.getCurrentFloor()}! Начинайте игру.`);
     }
+    saveRunToDb();
     setScreen('main');
   };
 
   const selectPerk = (perk: Perk) => {
     if (perk.id === 'the_fool') {
-      const effect = getRandomFoolEffect();
-      setFoolEffect(effect);
+      const e = getRandomFoolEffect();
+      setFoolEffect(e);
       setShowFoolModal(true);
-      runManager.setFoolEffect(effect.id);
+      runManager.setFoolEffect(e.id);
       runManager.addPerk(perk.id);
       setShowPerkSelection(false);
-      setMessage(`🃏 Шут дал вам: ${effect.name}! (${effect.description})`);
-      forceUpdate(n => n + 1);
-      return;
+      setMessage(`Шут: ${e.name} (${e.description})`);
+      saveRunToDb();
+      return forceUpdate(n => n + 1);
+    }
+
+
+    if (perk.id === 'the_magician') {
+      runManager.addPerk(perk.id);
+      setShowPerkSelection(false);
+      setMessage('Маг: скрытая карта дилера будет показана!');
+      saveRunToDb();
+      return forceUpdate(n => n + 1);
     }
 
     if (perk.id === 'the_moon') {
       runManager.setMoonActive(true);
       runManager.addPerk(perk.id);
       setShowPerkSelection(false);
-      setMessage('🌙 Луна: следующая игра — ставки удваиваются!');
-      forceUpdate(n => n + 1);
-      return;
+      setMessage('Луна: следующая ставка ×2!');
+      saveRunToDb();
+      return forceUpdate(n => n + 1);
     }
 
     runManager.addPerk(perk.id);
     setShowPerkSelection(false);
-    setMessage(`Перк "${perk.name}" добавлен! Начните следующую игру.`);
+    setMessage(`Перк "${perk.name}" добавлен!`);
+    saveRunToDb();
     forceUpdate(n => n + 1);
   };
 
-  const state = game?.getState();
-  const runState = runManager.getState();
+const choosePerk = (perk: Perk) => {
+  setPendingPerk(perk);
+  setShowPerkModal(true);
+};
+
+const confirmPerk = () => {
+  if (!pendingPerk) return;
+  selectPerk(pendingPerk);
+  setShowPerkModal(false);
+  setPendingPerk(null);
+};
+
+const cancelPerk = () => {
+  setShowPerkModal(false);
+  setPendingPerk(null);
+};
+
+  // ========== РЕНДЕР ==========
+  const st = game?.getState();
+  const rs = runManager.getState();
 
   const getPlayerScore = () => {
-    if (!state || state.state !== 'playerTurn') return 0;
-    const currentHand = state.playerHands[state.currentHandIndex];
-    return calculateHandScore(currentHand).total;
+    if (!st || st.state !== 'playerTurn') return 0;
+    return calculateHandScore(st.playerHands[st.currentHandIndex]).total;
   };
 
   const getDealerVisibleScore = () => {
-    if (!state) return 0;
-    if (state.state === 'playerTurn') {
-      const card = state.dealerVisibleCard;
-      if (card.rank === 'A') return 11;
-      if (['K', 'Q', 'J'].includes(card.rank)) return 10;
-      return parseInt(card.rank);
+    if (!st) return 0;
+    if (st.state === 'playerTurn') {
+      const c = st.dealerVisibleCard;
+      return c.rank === 'A' ? 11 : ['K', 'Q', 'J'].includes(c.rank) ? 10 : parseInt(c.rank);
     }
-    if (state.state === 'dealerTurn' || state.state === 'gameOver') {
-      return calculateHandScore(state.dealerHand).total;
+    if (st.state === 'dealerTurn' || st.state === 'gameOver') {
+      return calculateHandScore(st.dealerHand).total;
     }
     return 0;
   };
 
-  // ✅ Реальный счётчик карт в колоде
-  const cardsOnTable = state
-    ? state.state === 'playerTurn'
-      ? state.playerHands.flat().length + state.dealerHand.length
-      : state.state === 'dealerTurn' || state.state === 'gameOver'
-      ? state.playerHands.flat().length + state.dealerHand.length
-      : 0
-    : 0;
-  const deckRemaining = Math.max(0, 52 - cardsOnTable);
+  const getPerkName = (id: string) => {
+    const perk = getPerkById(id);
+    return perk ? perk.name : id;
+  };
 
+  const formatCard = (card: { rank: string; suit: string }): string => {
+    const rankMap: Record<string, string> = {
+      'A': 'Туз',
+      'J': 'J', 'Q': 'Q', 'K': 'K'
+    };
+    const suitMap: Record<string, string> = {
+      'hearts': 'черви',
+      'diamonds': 'бубны',
+      'clubs': 'трефы',
+      'spades': 'пики'
+    };
+    const rank = rankMap[card.rank] ?? card.rank;
+    const suit = suitMap[card.suit] ?? card.suit;
+    return `${rank} ${suit}`;
+  };
+
+  // ========== ЭКРАН РЕЗУЛЬТАТОВ ==========
   if (screen === 'results' && lastResult) {
     const isBust = lastResult.playerBust;
-    const resultTitle = isBust
-      ? '💥 BUST!'
-      : lastResult.result === 'blackjack'
-      ? '🎉 BLACKJACK!'
-      : lastResult.result === 'playerWin'
-      ? '✅ Победа!'
-      : lastResult.result === 'push'
-      ? '🤝 Ничья'
-      : '❌ Проигрыш';
+    const title = isBust ? 'BUST!' :
+                  lastResult.result === 'blackjack' ? 'BLACKJACK!' :
+                  lastResult.result === 'playerWin' ? 'Победа' :
+                  lastResult.result === 'push' ? 'Ничья' : 'Проигрыш';
 
     return (
-      <div style={{
-        padding: '20px',
+      <div style={{ width: '800px', height: '100vh', margin: '0 auto', background: '#1a1a2e', color: 'white',
         fontFamily: 'Arial',
-        maxWidth: '800px',
-        margin: '0 auto',
-        background: '#1a1a2e',
-        minHeight: '100vh',
-        color: 'white',
         display: 'flex',
         flexDirection: 'column',
+        overflow: 'hidden',
+        justifyContent: 'center',
         alignItems: 'center',
-        justifyContent: 'center'
+        position: 'relative'
       }}>
-        <div style={{
-          background: '#16213e',
-          padding: '40px',
-          borderRadius: '20px',
-          textAlign: 'center',
-          maxWidth: '500px',
-          width: '100%'
-        }}>
-          <h1 style={{ fontSize: '48px', marginBottom: '20px' }}>
-            {resultTitle}
-          </h1>
-
+        <div style={{ background: '#16213e', padding: '40px', borderRadius: '20px', textAlign: 'center', maxWidth: '500px', width: '100%' }}>
+          <h1 style={{ fontSize: '48px', marginBottom: '20px' }}>{title}</h1>
           <div style={{ marginBottom: '30px', fontSize: '20px' }}>
             <div style={{ marginBottom: '15px' }}>
-              <div style={{ color: '#a0a0a0', marginBottom: '5px' }}>Ваш счёт:</div>
-              <div style={{
-                fontSize: '32px',
-                fontWeight: 'bold',
-                color: isBust ? '#e74c3c' : '#4CAF50'
-              }}>
-                {lastResult.playerScore}
-                {isBust && ' (перебор)'}
+              <div style={{ color: '#a0a0a0' }}>Ваш счёт:</div>
+              <div style={{ fontSize: '32px', fontWeight: 'bold', color: isBust ? '#e74c3c' : '#4CAF50' }}>
+                {lastResult.playerScore}{isBust && ' (перебор)'}
               </div>
             </div>
             <div>
-              <div style={{ color: '#a0a0a0', marginBottom: '5px' }}>Счёт дилера:</div>
-              <div style={{
-                fontSize: '32px',
-                fontWeight: 'bold',
-                color: isBust ? '#555' : '#e74c3c'
-              }}>
+              <div style={{ color: '#a0a0a0' }}>Счёт дилера:</div>
+              <div style={{ fontSize: '32px', fontWeight: 'bold', color: isBust ? '#555' : '#e74c3c' }}>
                 {lastResult.dealerScore}
-                {isBust && ' (не важно)'}
               </div>
             </div>
           </div>
-
-          <div style={{
-            background: '#0f3460',
-            padding: '20px',
-            borderRadius: '10px',
-            marginBottom: '30px'
-          }}>
-            <div style={{ fontSize: '18px', marginBottom: '10px' }}>
-              Ставка: {lastResult.totalStake} HP
-            </div>
-            <div style={{ fontSize: '18px', marginBottom: '10px' }}>
-              Выплата: {lastResult.payout} HP
-            </div>
-            <div style={{
-              fontSize: '24px',
-              fontWeight: 'bold',
-              color: lastResult.payout >= lastResult.totalStake ? '#4CAF50' : '#e74c3c'
-            }}>
-              Изменение HP: {lastResult.payout - lastResult.totalStake >= 0 ? '+' : ''}
-              {lastResult.payout - lastResult.totalStake}
+          <div style={{ background: '#0f3460', padding: '20px', borderRadius: '10px', marginBottom: '30px' }}>
+            <div style={{ fontSize: '18px', marginBottom: '10px' }}>Ставка: {lastResult.totalStake} HP</div>
+            <div style={{ fontSize: '18px', marginBottom: '10px' }}>Выплата: {lastResult.payout} HP</div>
+            <div style={{ fontSize: '24px', fontWeight: 'bold', color: lastResult.payout >= lastResult.totalStake ? '#4CAF50' : '#e74c3c' }}>
+              Изменение HP: {lastResult.payout - lastResult.totalStake >= 0 ? '+' : ''}{lastResult.payout - lastResult.totalStake}
             </div>
           </div>
-
-          <div style={{ fontSize: '20px', marginBottom: '30px' }}>
-            HP: {runState.hp}/{runState.maxHp}
-          </div>
-
-          <button
-            onClick={continueAfterGame}
-            style={{
-              padding: '15px 40px',
-              fontSize: '20px',
-              background: '#4CAF50',
-              color: 'white',
-              border: 'none',
-              borderRadius: '10px',
-              cursor: 'pointer',
-              fontWeight: 'bold'
-            }}
-          >
-            Продолжить
-          </button>
+          <div style={{ fontSize: '20px', marginBottom: '30px' }}>HP: {rs.hp}/{rs.maxHp}</div>
+          <button onClick={continueAfterGame} style={{ padding: '15px 40px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold' }}>Продолжить</button>
         </div>
       </div>
     );
   }
 
+  // ========== ГЛАВНЫЙ / ИГРА ==========
   return (
-    <div style={{
-      width: '800px',
-      height: '100vh',
-      margin: '0 auto',
-      background: '#1a1a2e',
-      color: 'white',
-      fontFamily: 'Arial',
-      display: 'flex',
-      flexDirection: 'column',
-      overflow: 'hidden',
-      position: 'relative'
-    }}>
-      <div style={{ flex: 1, padding: '20px', overflowY: 'auto' }}>
-        <h1 style={{ textAlign: 'center', fontSize: '48px', margin: '20px 0' }}>
-          🃏 Blackjack Roguelike
-        </h1>
+    <div style={{ width: '800px', height: '100vh', margin: '0 auto', background: '#1a1a2e', color: 'white', fontFamily: 'Arial', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
+      <div style={{ flex: 1, padding: '20px', overflow: 'hidden' }}>
+        <h1 style={{ textAlign: 'center', fontSize: '28px', margin: '5px 0' }}>Blackjack Roguelike</h1>
 
-        <div style={{
-          marginBottom: '20px',
-          padding: '15px',
-          background: '#16213e',
-          borderRadius: '10px',
-          textAlign: 'center'
-        }}>
-          <div style={{ fontSize: '24px', marginBottom: '10px' }}>
-            ❤️ HP: <strong>{runState.hp}/{runState.maxHp}</strong>
-          </div>
-          <div style={{ fontSize: '18px', color: '#a0a0a0' }}>
-            🏰 Локация {runManager.getCurrentLocation()} · Этаж {runState.currentFloor} |
-            Сложность: {
-              runState.currentFloor <= 5 ? '🟢 Обычная' :
-              runState.currentFloor <= 10 ? '🟡 Сложная' :
-              runState.currentFloor <= 15 ? '🟠 Хардкор' :
-              '🔴 Эксперт'
-            } |
-            Игр: {runState.gamesPlayed} | Побед: {runState.gamesWon}
-          </div>
-          {runState.perks.length > 0 && (
-            <div style={{ fontSize: '16px', marginTop: '10px', color: '#f39c12' }}>
-              Перки: {runState.perks.join(', ')}
-            </div>
-          )}
-          {runState.usedPerks && runState.usedPerks.length > 0 && (
-            <div style={{ fontSize: '14px', marginTop: '5px', color: '#95a5a6' }}>
-              Использованы: {runState.usedPerks.join(', ')}
-            </div>
-          )}
-          {runState.foolEffectId && (
-            <div style={{ fontSize: '14px', marginTop: '5px', color: '#e91e63' }}>
-              🃏 Эффект Шута активен
-            </div>
-          )}
-          {runState.moonActive && (
-            <div style={{ fontSize: '14px', marginTop: '5px', color: '#9b59b6' }}>
-              🌙 Луна: следующая ставка ×2
-            </div>
-          )}
+        {/* Кнопки навигации */}
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', marginBottom: '15px' }}>
+          <button onClick={loadStats} style={navBtn('#3498db')}>Статистика</button>
+          <button onClick={() => setModal('rules')} style={navBtn('#9b59b6')}>Правила</button>
         </div>
 
+        {/* Статус */}
+        <div style={{ marginBottom: '10px', padding: '8px 12px', background: '#16213e', borderRadius: '10px', textAlign: 'center' }}>
+          <div style={{ fontSize: '20px', marginBottom: '4px' }}>❤️ HP: <strong>{rs.hp}/{rs.maxHp}</strong></div>
+          <div style={{ fontSize: '13px', color: '#a0a0a0', lineHeight: '1.3' }}>
+            Локация {runManager.getCurrentLocation()} · Этаж {rs.currentFloor} | Сложность: {rs.currentFloor <= 5 ? '🟢' : rs.currentFloor <= 10 ? '🟡' : rs.currentFloor <= 15 ? '🟠' : '🔴'}
+          </div>
+          {rs.perks.length > 0 && (
+            <div style={{ fontSize: '12px', marginTop: '4px', color: '#f39c12', wordWrap: 'break-word', overflowWrap: 'break-word' }}>
+              Перки: {rs.perks.map(getPerkName).join(', ')}
+            </div>
+          )}
+          {rs.foolEffectId && <div style={{ fontSize: '11px', marginTop: '2px', color: '#e91e63' }}>Эффект Шута активен</div>}
+          {rs.moonActive && <div style={{ fontSize: '11px', marginTop: '2px', color: '#9b59b6' }}>Следующая ставка ×2</div>}
+        </div>
+        {smallBetStreak > 0 && (
+          <div style={{ fontSize: '11px', marginTop: '2px', color: '#e67e22' }}>
+            ⚠️ Серия малых ставок: {smallBetStreak}/2
+          </div>
+        )}
         {screen === 'main' && !runManager.isRunActive() && (
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '32px', marginBottom: '20px' }}>
-              💀 Забег провален
+            <div style={{ fontSize: '28px', marginBottom: '20px' }}>Забег провален</div>
+            <div style={{ fontSize: '16px', color: '#a0a0a0', marginBottom: '20px' }}>
+              Вы достигли этажа {rs.currentFloor} и выиграли {rs.gamesWon} игр!
             </div>
-            <button
-              onClick={startNewRun}
-              style={{
-                padding: '15px 30px',
-                fontSize: '20px',
-                background: '#4CAF50',
-                color: 'white',
-                border: 'none',
-                borderRadius: '5px',
-                cursor: 'pointer'
-              }}
-            >
-              Новый забег
-            </button>
+            <button onClick={startNewRun} style={{ padding: '15px 30px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}>Новый забег</button>
           </div>
         )}
 
         {screen === 'main' && runManager.isRunActive() && !game && (
           <div style={{ textAlign: 'center', padding: '20px' }}>
-            <div style={{ fontSize: '20px', marginBottom: '15px' }}>
-              Ставка: <strong style={{ color: '#f39c12' }}>{currentBet} HP</strong>
-            </div>
-            <input
-              type="range"
-              min={5}
-              max={runManager.getHp()}
-              step={5}
-              value={currentBet}
-              onChange={(e) => setCurrentBet(Number(e.target.value))}
-              style={{
-                width: '80%',
-                maxWidth: '400px',
-                height: '8px',
-                cursor: 'pointer'
-              }}
-            />
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              maxWidth: '420px',
-              margin: '10px auto 0',
-              fontSize: '12px',
-              color: '#a0a0a0'
-            }}>
-              <span>5 HP</span>
-              <span>{runManager.getHp()} HP</span>
-            </div>
-            <button
-              onClick={() => startGame(currentBet)}
-              style={{
-                marginTop: '20px',
-                padding: '15px 40px',
-                fontSize: '20px',
-                background: '#4CAF50',
-                color: 'white',
-                border: 'none',
-                borderRadius: '10px',
-                cursor: 'pointer',
-                fontWeight: 'bold'
-              }}
-            >
-              Начать игру ({currentBet} HP)
-            </button>
-            {runManager.isMoonActive() && (
-              <div style={{
-                marginTop: '15px',
-                padding: '10px',
-                background: '#9b59b6',
-                borderRadius: '8px',
-                fontSize: '16px'
-              }}>
-                🌙 Луна: реальная ставка будет {currentBet * 2} HP
+            <div style={{ fontSize: '20px', marginBottom: '15px' }}>Ставка: <strong style={{ color: '#f39c12' }}>{currentBet} HP</strong></div>
+            <input type="range" min={5} max={runManager.getHp()} step={5} value={currentBet} onChange={e => setCurrentBet(Number(e.target.value))} style={{ width: '80%', maxWidth: '400px', cursor: 'pointer' }} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: '420px', margin: '10px auto 0', fontSize: '12px', color: '#a0a0a0' }}><span>5 HP</span><span>{runManager.getHp()} HP</span></div>
+            <button onClick={() => startGame(currentBet)} style={{ marginTop: '20px', padding: '15px 40px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold' }}>Начать игру ({currentBet} HP)</button>
+            {runManager.isMoonActive() && <div style={{ marginTop: '15px', padding: '10px', background: '#9b59b6', borderRadius: '8px' }}>Реальная ставка: {currentBet * 2} HP</div>}
+            
+            {currentBet / runManager.getHp() >= 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#e74c3c', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>
+                Ва-банк! При победе +5 к макс. HP
+              </div>
+            )}
+            {currentBet / runManager.getHp() <= 0.2 && runManager.getHp() > runManager.getMaxHp() * 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#95a5a6', borderRadius: '8px', fontSize: '14px' }}>
+                Осторожная ставка. 2 проигрыша подряд = -5 макс. HP
               </div>
             )}
           </div>
         )}
 
-        {screen === 'playing' && game && state && (
+        {screen === 'playing' && game && st && (
           <div>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-around',
-              marginBottom: '20px',
-              padding: '15px',
-              background: '#16213e',
-              borderRadius: '10px'
-            }}>
+            <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: '15px', padding: '10px', background: '#16213e', borderRadius: '10px' }}>
               <div style={{ textAlign: 'center' }}>
-                <div style={{ color: '#a0a0a0', marginBottom: '5px' }}>Дилер:</div>
-                <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#e74c3c' }}>
-                  {state.state === 'playerTurn'
-                    ? `${getDealerVisibleScore()} + ?`
-                    : getDealerVisibleScore()}
+                <div style={{ color: '#a0a0a0', fontSize: '14px' }}>Дилер:</div>
+                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#e74c3c' }}>
+                  {st.state === 'playerTurn' ? `${getDealerVisibleScore()} + ?` : getDealerVisibleScore()}
                 </div>
-                {game.isTowerApplied() && (
-                  <div style={{ fontSize: '13px', color: '#f39c12', marginTop: '4px' }}>
-                    🗼 Башня сработала
+                {game.isMagicianActive() && st.state === 'playerTurn' && game.getDealerHiddenCard() && (
+                  <div style={{ fontSize: '12px', color: '#3498db', marginTop: '4px' }}>
+                    Скрытая: {formatCard(game.getDealerHiddenCard()!)}
                   </div>
                 )}
-                {game.isHangedManUsed() && (
-                  <div style={{ fontSize: '13px', color: '#9b59b6', marginTop: '4px' }}>
-                    🙃 Повешенный использован
-                  </div>
-                )}
+
+                {game.isTowerApplied() && <div style={{ fontSize: '12px', color: '#f39c12' }}>Башня сработала</div>}
+                {game.isHangedManUsed() && <div style={{ fontSize: '12px', color: '#9b59b6' }}>Повешенный использован</div>}
               </div>
               <div style={{ textAlign: 'center' }}>
-                <div style={{ color: '#a0a0a0', marginBottom: '5px' }}>Игрок:</div>
-                <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#4CAF50' }}>
-                  {getPlayerScore()}
-                </div>
+                <div style={{ color: '#a0a0a0', fontSize: '14px' }}>Игрок:</div>
+                <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#4CAF50' }}>{getPlayerScore()}</div>
               </div>
             </div>
-
-            {/* Реальный счётчик карт */}
-            <GameTable state={state} deckRemaining={game.getDeckRemaining()} />
-
-            {/* УДАЛЁН блок с "Следующая карта" — Moon теперь про удвоение ставки */}
-
-            <div style={{
-              marginBottom: '20px',
-              padding: '15px',
-              background: '#fff3cd',
-              borderRadius: '10px',
-              textAlign: 'center',
-              color: '#856404',
-              fontSize: '20px',
-              fontWeight: 'bold'
-            }}>
-              {message}
-            </div>
-
+            <GameTable state={st} deckRemaining={game.getDeckRemaining()} />
+            <div style={{ marginBottom: '15px', padding: '10px', background: '#fff3cd', borderRadius: '10px', textAlign: 'center', color: '#856404', fontSize: '18px', fontWeight: 'bold' }}>{message}</div>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
-              {state.state === 'playerTurn' && !isDealerPlaying && (
-                <>
-                  <button onClick={() => handleAction('hit')} style={buttonStyle}>Hit</button>
-                  <button onClick={() => handleAction('stand')} style={buttonStyle}>Stand</button>
-                  {state.playerHands[state.currentHandIndex].length === 2 && (
-                    <>
-                      <button onClick={() => handleAction('double')} style={buttonStyle}>Double</button>
-                      {state.playerHands[state.currentHandIndex][0].rank ===
-                       state.playerHands[state.currentHandIndex][1].rank && (
-                        <button onClick={() => handleAction('split')} style={buttonStyle}>Split</button>
-                      )}
-                    </>
-                  )}
-                  {state.insuranceAvailable && state.insuranceBet === 0 && (
-                    <button onClick={() => handleAction('insurance')} style={buttonStyle}>Insurance</button>
-                  )}
-                  {game.hasPerk('death') && !runManager.isPerkUsed('death') && (
-                    <button
-                      onClick={() => handleAction('reroll')}
-                      style={{...buttonStyle, background: '#9b59b6', borderColor: '#8e44ad'}}
-                    >
-                      💀 Пересдать
-                    </button>
-                  )}
-                  {game.hasPerk('the_wheel') && !runManager.isPerkUsed('the_wheel') && (
-                    <button
-                      onClick={() => handleAction('wheel')}
-                      style={{...buttonStyle, background: '#f39c12', borderColor: '#e67e22'}}
-                    >
-                      🎡 Колесо
-                    </button>
-                  )}
-                </>
-              )}
+              {st.state === 'playerTurn' && !isDealerPlaying && (<>
+                <button onClick={() => handleAction('hit')} style={buttonStyle}>Hit</button>
+                <button onClick={() => handleAction('stand')} style={buttonStyle}>Stand</button>
+                {st.playerHands[st.currentHandIndex].length === 2 && (<>
+                  <button onClick={() => handleAction('double')} style={buttonStyle}>Double</button>
+                  {st.playerHands[st.currentHandIndex][0].rank === st.playerHands[st.currentHandIndex][1].rank && <button onClick={() => handleAction('split')} style={buttonStyle}>Split</button>}
+                </>)}
+                {st.insuranceAvailable && st.insuranceBet === 0 && <button onClick={() => handleAction('insurance')} style={buttonStyle}>Insurance</button>}
+                {game.hasPerk('death') && !runManager.isPerkUsed('death') && <button onClick={() => handleAction('reroll')} style={{ ...buttonStyle, background: '#9b59b6' }}>💀 Пересдать</button>}
+                {game.hasPerk('the_wheel') && !runManager.isPerkUsed('the_wheel') && <button onClick={() => handleAction('wheel')} style={{ ...buttonStyle, background: '#f39c12' }}>🎡 Колесо</button>}
+              </>)}
             </div>
           </div>
         )}
 
+        {/* Модалки */}
         {showPerkSelection && (
-          <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000
-          }}>
-            <div style={{
-              background: '#16213e',
-              padding: '40px',
-              borderRadius: '20px',
-              textAlign: 'center',
-              maxWidth: '600px'
-            }}>
+          <div style={overlay}>
+            <div style={{ background: '#16213e', padding: '40px', borderRadius: '20px', textAlign: 'center' }}>
               <h2 style={{ marginBottom: '20px' }}>Выберите карту таро:</h2>
               <div style={{ display: 'flex', gap: '20px', justifyContent: 'center' }}>
                 {availablePerks.map(perk => (
-                  <TarotCard key={perk.id} perk={perk} onClick={() => selectPerk(perk)} />
+                  <TarotCard key={perk.id} perk={perk} onClick={() => choosePerk(perk)} />
                 ))}
               </div>
             </div>
@@ -727,139 +634,199 @@ function Game({ onLogout }: { onLogout: () => void }) {
         )}
 
         {showFoolModal && foolEffect && (
+          <div style={overlay}>
+            <div style={{ background: '#16213e', padding: '40px', borderRadius: '20px', textAlign: 'center', maxWidth: '400px', border: '3px solid #e91e63' }}>
+              <img
+                src={`/tarot/${foolEffect.id}.png`}
+                alt={foolEffect.name}
+                style={{ width: '120px', height: '180px', objectFit: 'cover', marginBottom: '20px', borderRadius: '8px' }}
+                onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+              />
+              <h2 style={{ color: '#e91e63', marginBottom: '15px' }}>🃏 Шут</h2>
+              <div style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '10px' }}>{foolEffect.name}</div>
+              <div style={{ fontSize: '18px', color: '#a0a0a0', marginBottom: '30px' }}>{foolEffect.description}</div>
+              <button onClick={() => setShowFoolModal(false)} style={{ padding: '12px 30px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Понятно!</button>
+            </div>
+          </div>
+        )}
+
+        {showPerkModal && pendingPerk && (
           <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(0, 0, 0, 0.8)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200
           }}>
             <div style={{
-              background: '#16213e',
-              padding: '40px',
-              borderRadius: '20px',
-              textAlign: 'center',
-              maxWidth: '400px',
-              border: '3px solid #e91e63'
+              background: '#16213e', padding: '36px', borderRadius: '18px',
+              textAlign: 'center', maxWidth: '460px', width: '90%',
+              border: '3px solid #f39c12'
             }}>
-              <div style={{ fontSize: '64px', marginBottom: '20px' }}>{foolEffect.icon}</div>
-              <h2 style={{ color: '#e91e63', marginBottom: '15px' }}>🃏 The Fool</h2>
-              <div style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '10px' }}>
-                {foolEffect.name}
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '18px' }}>
+                <TarotCard perk={pendingPerk} width={130} />
               </div>
-              <div style={{ fontSize: '18px', color: '#a0a0a0', marginBottom: '30px' }}>
-                {foolEffect.description}
+
+              <h2 style={{ color: '#f39c12', marginBottom: '8px' }}>{pendingPerk.name}</h2>
+              <div style={{ fontSize: '16px', color: '#d0d0d0', marginBottom: '24px', fontStyle: 'italic' }}>
+                {pendingPerk.description}
               </div>
-              <button
-                onClick={() => setShowFoolModal(false)}
-                style={{
-                  padding: '12px 30px',
-                  background: '#4CAF50',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  fontSize: '16px'
-                }}
-              >
-                Понятно!
-              </button>
+
+              <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
+                <button
+                  onClick={cancelPerk}
+                  style={{ padding: '12px 28px', background: '#95a5a6', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '16px' }}
+                >
+                  Отмена
+                </button>
+                <button
+                  onClick={confirmPerk}
+                  style={{ padding: '12px 28px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}
+                >
+                  Выбрать
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {modal === 'stats' && stats && (
+          <div style={overlay}>
+            <div style={{ background: '#16213e', padding: '40px', borderRadius: '15px', maxWidth: '600px', width: '90%', maxHeight: '80vh', overflowY: 'auto' }}>
+              <h2 style={{ marginBottom: '20px', textAlign: 'center' }}>Статистика</h2>
+              <h3 style={{ color: '#3498db', marginBottom: '10px' }}>Игры</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '20px' }}>
+                <StatCell label="Всего" value={stats.games.total} />
+                <StatCell label="Побед" value={stats.games.wins} color="#4CAF50" />
+                <StatCell label="Проигрышей" value={stats.games.losses} color="#e74c3c" />
+                <StatCell label="Ничьих" value={stats.games.pushes} color="#f39c12" />
+                <StatCell label="Blackjack" value={stats.games.blackjacks} color="#9b59b6" />
+                <StatCell label="Win Rate" value={`${stats.games.winRate}%`} />
+              </div>
+              <h3 style={{ color: '#3498db', marginBottom: '10px' }}>Перки (всего: {stats.perks.totalUsed})</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '20px' }}>
+                {Object.entries(stats.perks.usage).length ? Object.entries(stats.perks.usage).map(([k, v]) => (
+                  <div key={k} style={{ background: '#0f3460', padding: '8px', borderRadius: '6px', fontSize: '13px' }}>{getPerkName(k)}: <strong>{String(v)}</strong></div>
+                )) : <div style={{ color: '#a0a0a0', fontSize: '13px' }}>Перки не использовались</div>}
+              </div>
+              <h3 style={{ color: '#3498db', marginBottom: '10px' }}>Карт взято (≈)</h3>
+              <div style={{ background: '#0f3460', padding: '10px', borderRadius: '8px', textAlign: 'center', marginBottom: '20px', fontSize: '24px', fontWeight: 'bold' }}>{stats.cards.estimatedDrawn}</div>
+              <button onClick={() => setModal('none')} style={{ width: '100%', padding: '12px', background: '#e74c3c', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>Закрыть</button>
+            </div>
+          </div>
+        )}
+
+        {modal === 'rules' && (
+          <div style={overlay}>
+            <div style={{ background: '#16213e', padding: '40px', borderRadius: '15px', maxWidth: '700px', width: '90%', maxHeight: '80vh', overflowY: 'auto' }}>
+              <h2 style={{ marginBottom: '20px', textAlign: 'center' }}>Правила</h2>
+              
+              <Section
+                title="Цель"
+                lines={['Набрать очков больше, чем у дилера, но не более 21.']}
+              />
+              
+              <Section
+                title="Карты"
+                lines={[
+                  '2–10 = номинал карты; J, Q, K = 10 очков; A (Туз) = 1 или 11 (выбирается автоматически)'
+                ]}
+              />
+              
+              <Section
+                title="Действия"
+                lines={[
+                  'Hit — взять ещё одну карту',
+                  'Stand — закончить ход',
+                  'Double — удвоить ставку и взять одну карту (только на первых 2 картах)',
+                  'Split — разделить пару одинаковых карт на 2 руки.',
+                  'Insurance — страховка, когда у дилера туз (ставка/2, выплата 2:1)',
+                ]}
+              />
+              
+              <Section
+                title="Выплаты"
+                lines={[
+                  'Blackjack (21 с 2 карт): ставка × 2.5',
+                  'Обычная победа: ставка × 2',
+                  'Ничья: возврат ставки',
+                  'Проигрыш: ставка теряется',
+                ]}
+              />
+              
+              <Section
+                title="Забег"
+                lines={[
+                  'Старт: 50 HP, Ставка = часть HP (5, 10, 20...). При смене локации (каждые 5 этажей): +10 HP и сброс одноразовых перков. HP = 0 → забег провален'
+                ]}
+              />
+              
+              <Section
+                title="Карты Таро"
+                lines={[
+                  'Башня: дилер берёт 1 карту при 17 очках (один раз за локацию)',
+                  'Солнце: +5 max HP при переборе дилера (один раз за локацию)',
+                  'Смерть: пересдать карты (одноразовое)',
+                  'Маг: подсмотреть скрытую карту дилера (одноразовое)',
+                  'Справедливость: при проигрыше теряешь на 5 HP меньше (мин. -5)',
+                  'Колесо: заменить карты (одноразовое)',
+                  'Шут: случайный эффект из 7 вариантов',
+                  'Повешенный: поражение → ничья (одноразовое)',
+                  'Луна: следующая ставка ×2',
+                ]}
+              />
+
+              <Section
+                title="Риск и награда"
+                lines={[
+                'Ставка ≥50% HP: при победе +5 к макс. HP',
+                'Ставка ≤20% HP (если HP >50%): 2 проигрыша подряд = -5 к макс. HP',
+                'Средние ставки: без штрафов и бонусов',
+                ]}
+              />
+              
+              <button onClick={() => setModal('none')} style={{ width: '100%', padding: '12px', background: '#e74c3c', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', marginTop: '10px' }}>Закрыть</button>
             </div>
           </div>
         )}
       </div>
 
-      <div style={{ padding: '20px', textAlign: 'center', borderTop: '2px solid #16213e' }}>
-        <button
-          onClick={handleLogoutClick}
-          style={{
-            padding: '12px 30px',
-            background: '#e74c3c',
-            color: 'white',
-            border: 'none',
-            borderRadius: '8px',
-            cursor: 'pointer',
-            fontSize: '16px',
-            fontWeight: 'bold'
-          }}
-        >
-          Выйти ({username})
-        </button>
-      </div>
+      <button
+      onClick={handleLogoutClick}
+      style={{
+        position: 'absolute',
+        bottom: '20px',
+        right: '20px',
+        padding: '10px 20px',
+        background: '#e74c3c',
+        color: 'white',
+        border: 'none',
+        borderRadius: '8px',
+        cursor: 'pointer',
+        fontSize: '14px',
+        fontWeight: 'bold',
+        zIndex: 500,
+        boxShadow: '0 2px 8px rgba(0,0,0,0.3)'
+      }}
+    >
+      Выйти ({username})
+    </button>
 
+      {/* Подтверждение выхода */}
       {showLogoutConfirm && (
-        <div style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0, 0, 0, 0.8)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 2000
-        }}>
-          <div style={{
-            background: '#16213e',
-            padding: '40px',
-            borderRadius: '15px',
-            textAlign: 'center',
-            maxWidth: '500px',
-            width: '90%'
-          }}>
-            <h2 style={{ marginBottom: '20px', color: '#e74c3c' }}>⚠️ Подтверждение выхода</h2>
+        <div style={overlay}>
+          <div style={{ background: '#16213e', padding: '40px', borderRadius: '15px', textAlign: 'center', maxWidth: '500px', width: '90%' }}>
+            <h2 style={{ marginBottom: '20px', color: '#e74c3c' }}>Подтверждение выхода</h2>
             <p style={{ fontSize: '18px', marginBottom: '25px', lineHeight: '1.6' }}>
-              Вы находитесь на этаже <strong>{runManager.getCurrentFloor()}</strong>.<br/>
-              <strong>Прогресс текущего забега не будет сохранён!</strong><br/>
-              Вы уверены, что хотите выйти?
+              Вы на этаже <strong>{runManager.getCurrentFloor()}</strong>.<br/>
+              <strong>Прогресс забега не будет сохранён!</strong><br/>Выйти?
             </p>
-            <div style={{
-              background: '#0f3460',
-              padding: '15px 20px',
-              borderRadius: '10px',
-              marginBottom: '25px',
-              textAlign: 'left'
-            }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer', fontSize: '16px' }}>
-                <input
-                  type="checkbox"
-                  checked={logoutChoice}
-                  onChange={(e) => setLogoutChoice(e.target.checked)}
-                  style={{ width: '20px', height: '20px', cursor: 'pointer' }}
-                />
+            <div style={{ background: '#0f3460', padding: '15px 20px', borderRadius: '10px', marginBottom: '25px', textAlign: 'left' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={logoutChoice} onChange={e => setLogoutChoice(e.target.checked)} style={{ width: '20px', height: '20px' }} />
                 <span>Показывать это предупреждение в будущем</span>
               </label>
             </div>
             <div style={{ display: 'flex', gap: '20px', justifyContent: 'center' }}>
-              <button
-                onClick={cancelLogout}
-                style={{
-                  padding: '12px 30px',
-                  background: '#95a5a6',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  fontSize: '16px'
-                }}
-              >
-                Отмена
-              </button>
-              <button
-                onClick={confirmLogout}
-                style={{
-                  padding: '12px 30px',
-                  background: '#e74c3c',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  fontSize: '16px',
-                  fontWeight: 'bold'
-                }}
-              >
-                Выйти
-              </button>
+              <button onClick={() => setShowLogoutConfirm(false)} style={{ padding: '12px 30px', background: '#95a5a6', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Отмена</button>
+              <button onClick={confirmLogout} style={{ padding: '12px 30px', background: '#e74c3c', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>Выйти</button>
             </div>
           </div>
         </div>
@@ -868,15 +835,27 @@ function Game({ onLogout }: { onLogout: () => void }) {
   );
 }
 
-const buttonStyle: React.CSSProperties = {
-  padding: '15px 30px',
-  fontSize: '18px',
-  background: '#0f3460',
-  color: 'white',
-  border: '2px solid #e94560',
-  borderRadius: '8px',
-  cursor: 'pointer',
-  minWidth: '120px'
-};
+// ========== ВСПОМОГАТЕЛЬНЫЕ ==========
+const buttonStyle: React.CSSProperties = { padding: '12px 24px', fontSize: '16px', background: '#0f3460', color: 'white', border: '2px solid #e94560', borderRadius: '8px', cursor: 'pointer', minWidth: '100px' };
+const navBtn = (c: string): React.CSSProperties => ({ padding: '10px 20px', background: c, color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' });
+const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 };
+
+const StatCell = ({ label, value, color = '#fff' }: { label: string; value: any; color?: string }) => (
+  <div style={{ background: '#0f3460', padding: '10px', borderRadius: '8px' }}>
+    <div style={{ fontSize: '12px', color: '#a0a0a0' }}>{label}</div>
+    <div style={{ fontSize: '22px', fontWeight: 'bold', color }}>{value}</div>
+  </div>
+);
+
+const Section = ({ title, lines }: { title: string; lines: string[] }) => (
+  <div style={{ marginBottom: '15px' }}>
+    <h3 style={{ color: '#3498db', marginBottom: '8px' }}>{title}</h3>
+    <ul style={{ margin: 0, paddingLeft: '20px', color: '#d0d0d0', lineHeight: '1.8',  listStyleType: 'none' }}>
+      {lines.map((line, i) => (
+        <li key={i} style={{ marginBottom: '4px' }}>{line}</li>
+      ))}
+    </ul>
+  </div>
+);
 
 export default App;

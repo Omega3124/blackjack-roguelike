@@ -8,6 +8,7 @@ export class Deck {
   constructor(seed: string | number = Date.now()) {
     this.rng = new SeededRNG(seed);
     this.cards = this.createDeck();
+    this.shuffle();
   }
 
   private createDeck(): Card[] {

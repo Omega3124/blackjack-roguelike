@@ -13,12 +13,13 @@ export class BlackjackGame {
   private hangedManUsed = false;
   private foolEffectId: string | null = null;
   private moonActive = false;
+  private magicianActive = false;
   private dealerStandThreshold = 17;
   private lastDrawnCard: Card | null = null;
   
 
-  constructor(seed: string | number = Date.now()) {
-    this.deck = new Deck(seed);
+  constructor(seed: string | number = Date.now(), deck?: Deck) {
+    this.deck = deck ?? new Deck(seed);
     this.state = { state: 'idle' };
   }
 
@@ -37,7 +38,6 @@ export class BlackjackGame {
     this.wheelUsed = false;
     this.hangedManUsed = false;
     this.lastDrawnCard = null;
-    this.dealerStandThreshold = 17;
     this.moonActive = false;
     this.state = {
       state: 'betting',
@@ -53,19 +53,22 @@ export class BlackjackGame {
     }
   }
 
-  activateMoon(): void {
-    this.moonActive = true;
-  }
+  activateMoon(): void { this.moonActive = true; }
+  activateMagician(): void { this.magicianActive = true; }
 
     setDealerDifficulty(floor: number): void {
     if (floor <= 5) this.dealerStandThreshold = 17;      // 1: обычный
     else if (floor <= 10) this.dealerStandThreshold = 18; // 2: сложнее
     else if (floor <= 15) this.dealerStandThreshold = 19; // 3: хардкор
-    else this.dealerStandThreshold = 20;                  // 4+: эксперт
+    else this.dealerStandThreshold = 20;
   }
 
   isMoonActive(): boolean {
     return this.moonActive;
+  }
+
+  isMagicianActive(): boolean {
+    return this.magicianActive;
   }
 
   getFoolEffectId(): string | null {
@@ -92,7 +95,6 @@ export class BlackjackGame {
       return;
     }
 
-    this.deck.shuffle();
     const playerHand: Card[] = [this.deck.draw(), this.deck.draw()];
     const dealerHand: Card[] = [this.deck.draw(), this.deck.draw()];
 
@@ -567,6 +569,12 @@ export class BlackjackGame {
     return true;
   }
 
+  getDealerHiddenCard(): Card | null {
+    if (!this.magicianActive) return null;
+    if (this.state.state === 'playerTurn') return this.state.dealerHand[1] ?? null;
+    return null;
+  }
+
   peekNextCard(): Card | null {
     if (!this.perks.includes('the_moon')) {
       return null;
@@ -608,8 +616,8 @@ export class BlackjackGame {
     this.hangedManUsed = false;
     this.foolEffectId = null;
     this.moonActive = false;
+    this.magicianActive = false;
     this.lastDrawnCard = null;
-    this.deck.reset();
     this.dealerStandThreshold = 17;
   }
 }

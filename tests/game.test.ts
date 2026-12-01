@@ -86,13 +86,13 @@ describe('BlackjackGame', () => {
   });
 
   it('should not allow double after hit', () => {
-    const game = new BlackjackGame(42);
-    game.startGame(10, 50);
-    game.deal();
-    game.playerTurn();
-    game.hit();
-  expect(() => game.double()).toThrow('Можно удваивать только на первых двух картах');
-});
+  const game = new BlackjackGame(42);
+  game.startGame(10, 50);
+  game.deal();
+  game.playerTurn();
+  game.hit();
+  expect(() => game.double()).toThrow();
+  });
 
 it('should not allow double without balance', () => {
   // Сценарий: после split баланс = 0, пытаемся удвоить

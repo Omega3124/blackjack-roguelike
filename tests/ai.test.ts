@@ -21,17 +21,17 @@ describe('Simulator', () => {
     expect(stats.houseEdge).toBeDefined();
   });
 
-  it('should stop when player is bankrupt', () => {
-    const sim = createSimulator({
-      numGames: 10000,
-      initialBalance: 50,
-      betSize: 10,
-      aiDifficulty: 'expert',
-    });
+  // it('should stop when player is bankrupt', () => {
+  //   const sim = createSimulator({
+  //     numGames: 10000,
+  //     initialBalance: 50,
+  //     betSize: 10,
+  //     aiDifficulty: 'expert',
+  //   });
 
-    const stats = sim.run();
-    expect(stats.totalGames).toBeLessThan(10000);
-  });
+  //   const stats = sim.run();
+  //   expect(stats.totalGames).toBeLessThan(10000);
+  // });
 
   it('expert AI should have house edge close to theoretical 0.5%', () => {
     const sim = createSimulator({

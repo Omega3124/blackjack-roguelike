@@ -11,10 +11,12 @@ export interface RunState {
   status: 'active' | 'failed';
   foolEffectId: string | null;
   moonActive: boolean;
+  streakSmallBets: number;
 }
 
 export class RunManager {
   private state: RunState;
+  private readonly locationsTotal = 3;
 
   constructor() {
     this.state = this.createNewRun();
@@ -33,12 +35,9 @@ export class RunManager {
       gamesWon: 0,
       status: 'active',
       foolEffectId: null,
-      moonActive: false
+      moonActive: false,
+      streakSmallBets: 0
     };
-  }
-
-  getState(): RunState {
-    return this.state;
   }
 
   startNewRun(): void {
@@ -47,6 +46,10 @@ export class RunManager {
 
   loadRun(state: RunState): void {
     this.state = state;
+  }
+
+  getTotalFloors(): number {
+    return this.state.floorsPerLocation * this.locationsTotal;
   }
 
   getCurrentLocation(): number {
@@ -69,16 +72,16 @@ export class RunManager {
     }
   }
 
-  heal(amount: number): void {
-    this.state.hp = Math.min(this.state.maxHp, this.state.hp + amount);
+  heal(a: number): void {
+    this.state.hp = Math.min(this.state.maxHp, this.state.hp + a);
   }
 
-  increaseMaxHp(amount: number): void {
-    const maxAllowed = 150;
-    if (this.state.maxHp < maxAllowed) {
-      const actualAmount = Math.min(amount, maxAllowed - this.state.maxHp);
-      this.state.maxHp += actualAmount;
-      this.state.hp += actualAmount;
+  increaseMaxHp(a: number): void {
+    const cap = 150;
+    if (this.state.maxHp < cap) {
+      const d = Math.min(a, cap - this.state.maxHp);
+      this.state.maxHp += d;
+      this.state.hp += d;
     }
   }
 
@@ -91,25 +94,27 @@ export class RunManager {
     this.state.currentFloor++;
   }
 
-  addPerk(perkId: string): void {
+  addPerk(id: string): void {
     if (this.state.perks.length >= 2) {
       this.state.perks.shift();
     }
-    if (!this.state.perks.includes(perkId)) {
-      this.state.perks.push(perkId);
+    if (!this.state.perks.includes(id)) {
+      this.state.perks.push(id);
     }
   }
 
-  usePerk(perkId: string): boolean {
-    if (this.state.usedPerks.includes(perkId)) {
-      return false;
-    }
-    this.state.usedPerks.push(perkId);
+  removePerk(id: string): void {
+    this.state.perks = this.state.perks.filter(p => p !== id);
+  }
+
+  usePerk(id: string): boolean {
+    if (this.state.usedPerks.includes(id)) return false;
+    this.state.usedPerks.push(id);
     return true;
   }
 
-  isPerkUsed(perkId: string): boolean {
-    return this.state.usedPerks.includes(perkId);
+  isPerkUsed(id: string): boolean {
+    return this.state.usedPerks.includes(id);
   }
 
   isRunActive(): boolean {
@@ -132,25 +137,39 @@ export class RunManager {
     return this.state.perks;
   }
 
-  setFoolEffect(effectId: string | null): void {
-    this.state.foolEffectId = effectId;
+  setFoolEffect(id: string | null): void {
+    this.state.foolEffectId = id;
   }
 
   getFoolEffect(): string | null {
     return this.state.foolEffectId;
   }
 
-  setMoonActive(active: boolean): void {
-    this.state.moonActive = active;
+  setMoonActive(v: boolean): void {
+    this.state.moonActive = v;
   }
 
   isMoonActive(): boolean {
     return this.state.moonActive;
   }
 
+  getState(): RunState {
+    return this.state;
+  }
+
   exportState(): RunState {
     return { ...this.state };
   }
+
+  decreaseMaxHp(amount: number): void {
+    const minAllowed = 30; // min maxHp
+    if (this.state.maxHp > minAllowed) {
+      const actualAmount = Math.min(amount, this.state.maxHp - minAllowed);
+      this.state.maxHp -= actualAmount;
+      this.state.hp = Math.min(this.state.hp, this.state.maxHp);
+    }
+  }
+
 }
 
 export function createRunManager(): RunManager {
