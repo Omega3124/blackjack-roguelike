@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import type { GameState } from '../../../src/core/types';
 import { PlayingCard } from './PlayingCard';
 import { DeckPile } from './DeckPile';
@@ -7,17 +8,20 @@ interface Props {
   deckRemaining: number;
 }
 
-/**
- * Индексы раздачи:
- * - Игрок получает карты с индексами 0, 1
- * - Дилер получает карты с индексами 2, 3
- * - При split вторая рука начинается с индекса 4
- */
 function dealIndex(side: 'player' | 'dealer', cardIndex: number, handOffset = 0): number {
   return side === 'player' ? cardIndex + handOffset * 4 : 2 + cardIndex;
 }
 
 export function GameTable({ state, deckRemaining }: Props) {
+  const [dealerCardsRevealed, setDealerCardsRevealed] = useState(false);
+
+  // Сбрасываем анимацию при новой раздаче
+  useEffect(() => {
+    if (state.state === 'dealing' || state.state === 'playerTurn') {
+      setDealerCardsRevealed(false);
+    }
+  }, [state.state]);
+
   // Показываем стол только во время активной игры
   if (
     state.state !== 'playerTurn' &&
@@ -28,17 +32,17 @@ export function GameTable({ state, deckRemaining }: Props) {
     return null;
   }
 
-  // Нормализуем руки: в состоянии dealing — одна рука в playerHand
   const playerHands: Card[][] =
     state.state === 'dealing'
       ? [state.playerHand]
       : state.playerHands;
-
   const dealerHand = state.dealerHand;
 
-  // Показывать ли закрытые карты дилера
+  // Карты дилера открыты если: игра закончена ИЛИ анимация завершена
   const showDealerHole =
-    state.state === 'dealerTurn' || state.state === 'gameOver';
+    state.state === 'dealerTurn' || 
+    state.state === 'gameOver' || 
+    dealerCardsRevealed;
 
   return (
     <div className="game-table" style={{ position: 'relative', padding: '20px 0' }}>
@@ -52,10 +56,8 @@ export function GameTable({ state, deckRemaining }: Props) {
         <div style={{ color: '#a0a0a0', marginBottom: 10, fontSize: 14 }}>ДИЛЕР</div>
         <div className="cards-row" style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
           {dealerHand.map((card, i) => {
-            // Первая карта всегда открыта (dealerVisibleCard), остальные — рубашка
             const isFirst = i === 0;
             const faceUp = isFirst || showDealerHole;
-
             return (
               <PlayingCard
                 key={`dealer-${card.suit}-${card.rank}-${i}`}
@@ -68,7 +70,7 @@ export function GameTable({ state, deckRemaining }: Props) {
         </div>
       </div>
 
-      {/* Карты игрока (с поддержкой split) */}
+      {/* Карты игрока */}
       <div className="player-area" style={{ textAlign: 'center' }}>
         <div style={{ color: '#a0a0a0', marginBottom: 10, fontSize: 14 }}>ВАШИ КАРТЫ</div>
         <div
@@ -85,7 +87,6 @@ export function GameTable({ state, deckRemaining }: Props) {
               state.state === 'playerTurn' &&
               'currentHandIndex' in state &&
               handIdx === state.currentHandIndex;
-
             return (
               <div
                 key={`hand-${handIdx}`}
@@ -118,5 +119,4 @@ export function GameTable({ state, deckRemaining }: Props) {
   );
 }
 
-// Тип Card нужен для TS
 import type { Card } from '../../../src/core/types';
