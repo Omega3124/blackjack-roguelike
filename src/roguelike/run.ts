@@ -85,6 +85,15 @@ export class RunManager {
     }
   }
 
+  decreaseMaxHp(amount: number): void {
+    const minAllowed = 30; // min maxHp
+    if (this.state.maxHp > minAllowed) {
+      const actualAmount = Math.min(amount, this.state.maxHp - minAllowed);
+      this.state.maxHp -= actualAmount;
+      this.state.hp = Math.min(this.state.hp, this.state.maxHp);
+    }
+  }
+
   onNewLocation(): void {
     this.state.hp = Math.min(this.state.maxHp, this.state.hp + 10);
     this.state.usedPerks = [];
@@ -159,15 +168,6 @@ export class RunManager {
 
   exportState(): RunState {
     return { ...this.state };
-  }
-
-  decreaseMaxHp(amount: number): void {
-    const minAllowed = 30; // min maxHp
-    if (this.state.maxHp > minAllowed) {
-      const actualAmount = Math.min(amount, this.state.maxHp - minAllowed);
-      this.state.maxHp -= actualAmount;
-      this.state.hp = Math.min(this.state.hp, this.state.maxHp);
-    }
   }
 
 }

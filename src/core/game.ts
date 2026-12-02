@@ -194,7 +194,6 @@ export class BlackjackGame {
           splitAces: playerState.splitAces,
           insuranceBet: playerState.insuranceBet
         };
-        this.dealerPlay(playerState.dealerHand);
       } else {
         this.state = { ...playerState, playerHands: newHands, currentHandIndex: idx + 1 };
       }
@@ -218,7 +217,6 @@ export class BlackjackGame {
         splitAces: playerState.splitAces,
         insuranceBet: playerState.insuranceBet
       };
-      this.dealerPlay(playerState.dealerHand);
     } else {
       this.state = { ...playerState, currentHandIndex: idx + 1 };
     }
@@ -259,7 +257,6 @@ export class BlackjackGame {
           splitAces: playerState.splitAces,
           insuranceBet: playerState.insuranceBet
         };
-        this.dealerPlay(playerState.dealerHand);
       } else {
         this.state = { ...playerState, playerHands: newHands, bets: newBets, currentHandIndex: idx + 1 };
       }
@@ -274,7 +271,6 @@ export class BlackjackGame {
         splitAces: playerState.splitAces,
         insuranceBet: playerState.insuranceBet
       };
-      this.dealerPlay(playerState.dealerHand);
     } else {
       this.state = { ...playerState, playerHands: newHands, bets: newBets, currentHandIndex: idx + 1 };
     }
@@ -317,7 +313,6 @@ export class BlackjackGame {
         splitAces: true,
         insuranceBet: playerState.insuranceBet
       };
-      this.dealerPlay(playerState.dealerHand);
       return;
     }
     hand1.push(this.deck.draw());
@@ -346,11 +341,10 @@ export class BlackjackGame {
     if (currentHand.length !== 2) {
       throw new Error('Страховку можно взять только в начале раздачи');
     }
-    const insuranceAmount = Math.floor(playerState.bets[0] / 2);
+    const insuranceAmount = Math.max(5, Math.floor(playerState.bets[0] / 10) * 5);
     if (this.balance < insuranceAmount) {
       throw new Error('Недостаточно средств для страховки');
     }
-    this.balance -= insuranceAmount;
     const dealerHasBlackjack = isBlackjack(playerState.dealerHand);
     if (dealerHasBlackjack) {
       this.state = {
@@ -381,7 +375,7 @@ export class BlackjackGame {
     return this.bet;
   }
 
-  private dealerPlay(initialDealerHand: Card[]): void {
+  dealerPlay(initialDealerHand: Card[]): void {
     let dealerHand = [...initialDealerHand];
     while (calculateHandScore(dealerHand).total < this.dealerStandThreshold) {
       dealerHand = [...dealerHand, this.deck.draw()];
@@ -395,6 +389,27 @@ export class BlackjackGame {
         }
       }
     this.determineWinner(dealerHand);
+  }
+
+  dealerDrawOne(): void {
+    if (this.state.state !== 'dealerTurn') return;
+    const dealerHand = [...this.state.dealerHand];
+    const score = calculateHandScore(dealerHand).total;
+    
+    if (score < this.dealerStandThreshold) {
+      const newCard = this.deck.draw();
+      this.lastDrawnCard = newCard;
+      dealerHand.push(newCard);
+      this.state = { ...this.state, dealerHand };
+    } else if (this.perks.includes('the_tower') && !this.towerApplied && score === this.dealerStandThreshold) {
+      const newCard = this.deck.draw();
+      this.lastDrawnCard = newCard;
+      dealerHand.push(newCard);
+      this.towerApplied = true;
+      this.state = { ...this.state, dealerHand };
+    } else {
+      this.determineWinner(dealerHand);
+    }
   }
 
   private determineWinner(dealerHand: Card[]): void {
@@ -498,7 +513,7 @@ export class BlackjackGame {
       }
 
       if (playerHasBlackjack && !dealerHasBlackjack) {
-        totalPayout += Math.floor(bet * 2.5);
+        totalPayout += Math.floor(bet * 3);
       } else if (dealerHasBlackjack) {
         if (playerHasBlackjack) {
           totalPayout += bet;

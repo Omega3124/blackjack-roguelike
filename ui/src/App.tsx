@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { BlackjackGame } from '../../src/core/game';
 import { createRunManager } from '../../src/roguelike/run';
 import { getRandomPerks, getRandomFoolEffect, getPerkById, type Perk } from '../../src/roguelike/perks';
-import { calculateHandScore } from '../../src/core/hand';
+import { calculateHandScore, isBlackjack } from '../../src/core/hand';
 import { GameTable } from './components/GameTable';
 import { Deck } from '../../src/core/deck';
 import { TarotCard } from './components/TarotCard';
@@ -20,6 +20,8 @@ interface GameResult {
   dealerScore: number;
   playerBust?: boolean;
   dealerBust?: boolean;
+  hands?: {score: number,outcome: string }[];
+  hpChange: number;
 }
 
 interface Stats {
@@ -173,18 +175,33 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
 
   const startGame = (bet: number) => {
     const hp = runManager.getHp();
+    const actualBet = Math.min(bet, hp);
     if (bet <= 0 || bet > hp) return setMessage('Некорректная ставка');
     setCurrentBet(bet);
     const ng = new BlackjackGame(`game-${Date.now()}`, deck);
+
     ng.setDealerDifficulty(runManager.getCurrentFloor());
+
     if (runManager.isMoonActive()) { ng.activateMoon(); runManager.setMoonActive(false); }
+    if (runManager.getPerks().includes('the_magician') && !runManager.isPerkUsed('the_magician')) { ng.activateMagician(); }
+    
+    ng.startGame(bet, hp, runManager.getPerks());
+
     const fid = runManager.getFoolEffect();
     if (fid) { ng.applyFoolEffect(fid); runManager.setFoolEffect(null); }
-    if (runManager.getPerks().includes('the_magician') && !runManager.isPerkUsed('the_magician')) { ng.activateMagician(); }
-    ng.startGame(bet, hp, runManager.getPerks());
+
     ng.deal();
     const st = ng.getState();
-    if (st.state === 'gameOver') return showGameResults(ng, st);
+    if (st.state === 'gameOver') {
+      setGame(ng);
+      setScreen('playing');
+      setMessage(st.result === 'blackjack' ? 'BLACKJACK!' : 
+                st.result === 'playerWin' ? 'Удача Шута!' :
+                st.result === 'push' ? 'Ничья!' : 'Дилер с блэкджеком!');
+      forceUpdate(n => n + 1);
+      setTimeout(() => showGameResults(ng, st), 2000);
+      return;
+    }
     ng.playerTurn();
     setGame(ng);
     setScreen('playing');
@@ -244,12 +261,21 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
 
   const dealerPlayStep = (g: BlackjackGame) => {
     const st = g.getState();
-    if (st.state === 'gameOver') return showGameResults(g, st);
+    if (st.state === 'gameOver') {
+      forceUpdate(n => n + 1);
+      setTimeout(() => showGameResults(g, st), 700);
+      return;
+    }
     if (st.state === 'dealerTurn') {
-      g.stand();
+      g.dealerDrawOne();
+
+      forceUpdate(n => n + 1);
       const n = g.getState();
-      if (n.state === 'gameOver') setTimeout(() => showGameResults(g, n), 800);
-      else setTimeout(() => dealerPlayStep(g), 800);
+      if (n.state === 'gameOver') {
+        setTimeout(() => showGameResults(g, n), 700);
+      } else {
+        setTimeout(() => dealerPlayStep(g), 500);
+      }
     }
   };
 
@@ -257,7 +283,6 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     const payout = g.getPayout();
     const totalStake = g.getTotalStake();
     let hpChange = payout - totalStake;
-
     const pScores = st.playerHands.map((h: any[]) => calculateHandScore(h).total);
     const dScore = calculateHandScore(st.dealerHand).total;
     const allBust = pScores.every((s: number) => s > 21);
@@ -266,45 +291,52 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     if (g.isTowerApplied() && !runManager.isPerkUsed('the_tower')) {
       runManager.usePerk('the_tower');
     }
-
     if (dealerBust && g.hasPerk('the_sun') && !runManager.isPerkUsed('the_sun')) {
       runManager.usePerk('the_sun');
       runManager.increaseMaxHp(5);
     }
-
-    if (st.result === 'dealerWin' && g.hasPerk('justice')) {
-      hpChange = Math.max(hpChange + 5, -5);
+    if (st.result === 'dealerWin' && g.hasPerk('justice') && hpChange < 0) {
+      hpChange = Math.min(hpChange + 5, 0);
     }
-
     if (g.isHangedManUsed() && !runManager.isPerkUsed('the_hanged_man')) {
       runManager.usePerk('the_hanged_man');
     }
-
     const foolEffect = g.getFoolEffectId();
     if (foolEffect === 'fool_heal') {
       runManager.heal(10);
-      setMessage('Исцеление: +10 HP!');
+      setMessage('Исцеление: +10 HP.');
     } else if (foolEffect === 'fool_curse') {
       hpChange -= 10;
-      setMessage('Проклятие: -10 HP!');
+      setMessage('Проклятие: -10 HP.');
     } else if (foolEffect === 'fool_max_hp') {
       runManager.heal(10);
-      setMessage('Стойкость: +10 HP!');
+      setMessage('Стойкость: +10 HP.');
     } else if (foolEffect === 'fool_free_bet' && hpChange < 0) {
       hpChange = 0;
-      setMessage('Бесплатная игра: HP не потеряно!');
+      setMessage('Бесплатная игра: HP не потеряно.');
     }
     if (g.getFoolEffectId()) {
       runManager.removePerk('the_fool');
       runManager.setFoolEffect(null);
     }
-
     if (g.isMagicianActive() && !runManager.isPerkUsed('the_magician')) {
       runManager.usePerk('the_magician');
       runManager.removePerk('the_magician');
     }
 
-    // риски
+    const handsInfo = st.playerHands.map((h: any[], i: number) => {
+      const score = pScores[i];
+      const bj = h.length === 2 && score === 21;
+      let outcome: string;
+      if (score > 21) outcome = 'bust';
+      else if (bj && st.result === 'blackjack') outcome = 'blackjack';
+      else if (score > dScore || dealerBust) outcome = 'win';
+      else if (score < dScore) outcome = 'lose';
+      else outcome = 'push';
+      return { score, outcome };
+    });
+
+    // Риски
     const maxHp = runManager.getMaxHp();
     const hp = runManager.getHp();
     const riskRatio = maxHp > 0 ? totalStake / maxHp : 0;
@@ -314,7 +346,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     if (isWin) {
       if (riskRatio >= 0.5) {
         runManager.increaseMaxHp(5);
-        setMessage(prev => `${prev} | 🔥 Риск вознаграждён! +5 макс. HP`);
+        setMessage(prev => `${prev} | Риск вознаграждён. +5 макс. HP`);
       }
       setSmallBetStreak(0);
     } else {
@@ -326,7 +358,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
           setSmallBetStreak(0);
           setMessage(prev => `${prev} | 2 осторожные игры. -5 макс. HP`);
         } else {
-          setMessage(prev => `${prev} | ⚠️ Осторожная игра ${newStreak}/2`);
+          setMessage(prev => `${prev} | Осторожная игра ${newStreak}/2`);
         }
       } else {
         setSmallBetStreak(0);
@@ -335,16 +367,18 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
 
     const hpBefore = runManager.getHp();
     runManager.updateHp(hpChange);
-
     saveGameSession(st.result, hpBefore, runManager.getHp(), currentBet, runManager.getCurrentFloor());
     saveRunToDb();
-
+    if (currentBet > runManager.getHp()) {
+      setCurrentBet(runManager.getHp());
+    }
     setLastResult({
       result: st.result, payout, totalStake,
       playerScore: pScores[0], dealerScore: dScore,
-      playerBust: allBust, dealerBust
+      playerBust: allBust, dealerBust,
+      hands: handsInfo,
+      hpChange: hpChange
     });
-
     setIsDealerPlaying(false);
     setGame(null);
     setScreen('results');
@@ -359,6 +393,11 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       return;
     }
     runManager.advanceFloor();
+
+    if (currentBet > runManager.getHp()) {
+      setCurrentBet(runManager.getHp());
+    }
+
     if (runManager.isNewLocation()) {
       runManager.onNewLocation();
       setSmallBetStreak(0);
@@ -380,10 +419,24 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       runManager.setFoolEffect(e.id);
       runManager.addPerk(perk.id);
       setShowPerkSelection(false);
-      setMessage(`Шут: ${e.name} (${e.description})`);
+
+  
+      if (e.id === 'fool_heal') {
+        runManager.heal(10);
+        setMessage(`Шут: ${e.name}! +10 HP`);
+      } else if (e.id === 'fool_max_hp') {
+        runManager.increaseMaxHp(10);
+        setMessage(`Шут: ${e.name}! +10 к макс. HP`);
+      } else if (e.id === 'fool_curse') {
+        runManager.heal(-10)
+        setMessage(`Шут: ${e.name}! -10 HP после следующей игры`);
+      } else {
+        setMessage(`Шут: ${e.name} (${e.description})`);
+      }
+
       saveRunToDb();
       return forceUpdate(n => n + 1);
-    }
+    } 
 
 
     if (perk.id === 'the_magician') {
@@ -432,8 +485,14 @@ const cancelPerk = () => {
   const rs = runManager.getState();
 
   const getPlayerScore = () => {
-    if (!st || st.state !== 'playerTurn') return 0;
-    return calculateHandScore(st.playerHands[st.currentHandIndex]).total;
+    if (!st) return 0;
+    if (st.state === 'playerTurn') {
+      return calculateHandScore(st.playerHands[st.currentHandIndex]).total;
+    }
+    if (st.state === 'dealerTurn' || st.state === 'gameOver') {
+      return calculateHandScore(st.playerHands[0]).total;
+    }
+    return 0;
   };
 
   const getDealerVisibleScore = () => {
@@ -490,12 +549,35 @@ const cancelPerk = () => {
         <div style={{ background: '#16213e', padding: '40px', borderRadius: '20px', textAlign: 'center', maxWidth: '500px', width: '100%' }}>
           <h1 style={{ fontSize: '48px', marginBottom: '20px' }}>{title}</h1>
           <div style={{ marginBottom: '30px', fontSize: '20px' }}>
-            <div style={{ marginBottom: '15px' }}>
-              <div style={{ color: '#a0a0a0' }}>Ваш счёт:</div>
-              <div style={{ fontSize: '32px', fontWeight: 'bold', color: isBust ? '#e74c3c' : '#4CAF50' }}>
-                {lastResult.playerScore}{isBust && ' (перебор)'}
+            {lastResult.hands && lastResult.hands.length > 1 ? (
+              <div style={{ display: 'flex', gap: '20px', justifyContent: 'center', marginBottom: '15px' }}>
+                {lastResult.hands.map((h, i) => (
+                  <div key={i} style={{
+                    background: '#0f3460', padding: '12px 16px', borderRadius: '10px', minWidth: '110px'
+                  }}>
+                    <div style={{ color: '#a0a0a0', fontSize: '13px' }}>Рука {i + 1}</div>
+                    <div style={{ fontSize: '26px', fontWeight: 'bold', color: '#4CAF50' }}>{h.score}</div>
+                    <div style={{
+                      fontSize: '13px', fontWeight: 'bold',
+                      color: h.outcome === 'win' || h.outcome === 'blackjack' ? '#4CAF50'
+                          : h.outcome === 'push' ? '#f39c12' : '#e74c3c'
+                    }}>
+                      {h.outcome === 'win' ? 'Победа'
+                      : h.outcome === 'blackjack' ? 'Blackjack!'
+                      : h.outcome === 'push' ? 'Ничья'
+                      : h.outcome === 'bust' ? 'Bust' : 'Проигрыш'}
+                    </div>
+                  </div>
+                ))}
               </div>
-            </div>
+            ) : (
+              <div style={{ marginBottom: '15px' }}>
+                <div style={{ color: '#a0a0a0' }}>Ваш счёт:</div>
+                <div style={{ fontSize: '32px', fontWeight: 'bold', color: isBust ? '#e74c3c' : '#4CAF50' }}>
+                  {lastResult.playerScore}{isBust && ' (перебор)'}
+                </div>
+              </div>
+            )}
             <div>
               <div style={{ color: '#a0a0a0' }}>Счёт дилера:</div>
               <div style={{ fontSize: '32px', fontWeight: 'bold', color: isBust ? '#555' : '#e74c3c' }}>
@@ -506,8 +588,8 @@ const cancelPerk = () => {
           <div style={{ background: '#0f3460', padding: '20px', borderRadius: '10px', marginBottom: '30px' }}>
             <div style={{ fontSize: '18px', marginBottom: '10px' }}>Ставка: {lastResult.totalStake} HP</div>
             <div style={{ fontSize: '18px', marginBottom: '10px' }}>Выплата: {lastResult.payout} HP</div>
-            <div style={{ fontSize: '24px', fontWeight: 'bold', color: lastResult.payout >= lastResult.totalStake ? '#4CAF50' : '#e74c3c' }}>
-              Изменение HP: {lastResult.payout - lastResult.totalStake >= 0 ? '+' : ''}{lastResult.payout - lastResult.totalStake}
+            <div style={{ fontSize: '24px', fontWeight: 'bold', color: lastResult.hpChange >= 0 ? '#4CAF50' : '#e74c3c' }}>
+              Изменение HP: {lastResult.hpChange >= 0 ? '+' : ''}{lastResult.hpChange}
             </div>
           </div>
           <div style={{ fontSize: '20px', marginBottom: '30px' }}>HP: {rs.hp}/{rs.maxHp}</div>
@@ -561,11 +643,40 @@ const cancelPerk = () => {
         {screen === 'main' && runManager.isRunActive() && !game && (
           <div style={{ textAlign: 'center', padding: '20px' }}>
             <div style={{ fontSize: '20px', marginBottom: '15px' }}>Ставка: <strong style={{ color: '#f39c12' }}>{currentBet} HP</strong></div>
-            <input type="range" min={5} max={runManager.getHp()} step={5} value={currentBet} onChange={e => setCurrentBet(Number(e.target.value))} style={{ width: '80%', maxWidth: '400px', cursor: 'pointer' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: '420px', margin: '10px auto 0', fontSize: '12px', color: '#a0a0a0' }}><span>5 HP</span><span>{runManager.getHp()} HP</span></div>
-            <button onClick={() => startGame(currentBet)} style={{ marginTop: '20px', padding: '15px 40px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold' }}>Начать игру ({currentBet} HP)</button>
-            {runManager.isMoonActive() && <div style={{ marginTop: '15px', padding: '10px', background: '#9b59b6', borderRadius: '8px' }}>Реальная ставка: {currentBet * 2} HP</div>}
             
+            {/* ✅ Ползунок или квадрат */}
+            {runManager.getHp() > 5 ? (
+              <>
+                <input 
+                  type="range" 
+                  min={5} 
+                  max={runManager.getHp()} 
+                  step={5} 
+                  value={currentBet} 
+                  onChange={e => setCurrentBet(Math.min(Number(e.target.value), runManager.getHp()))} 
+                  style={{ width: '80%', maxWidth: '400px', cursor: 'pointer' }} 
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: '420px', margin: '10px auto 0', fontSize: '12px', color: '#a0a0a0' }}>
+                  <span>5 HP</span>
+                  <span>{runManager.getHp()} HP</span>
+                </div>
+              </>
+            ) : (
+              <div style={{ 
+                width: '20px', 
+                height: '20px', 
+                background: '#f39c12', 
+                borderRadius: '4px', 
+                margin: '10px auto',
+                border: '2px solid #e67e22'
+              }} />
+            )}
+            
+            <button onClick={() => startGame(currentBet)} style={{ marginTop: '20px', padding: '15px 40px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold' }}>
+              Начать игру ({currentBet} HP)
+            </button>
+            
+            {runManager.isMoonActive() && <div style={{ marginTop: '15px', padding: '10px', background: '#9b59b6', borderRadius: '8px' }}>Реальная ставка: {currentBet * 2} HP</div>}
             {currentBet / runManager.getHp() >= 0.5 && (
               <div style={{ marginTop: '10px', padding: '10px', background: '#e74c3c', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>
                 Ва-банк! При победе +5 к макс. HP

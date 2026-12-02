@@ -32,20 +32,18 @@ export function PlayingCard({
 
   const frontSrc = card ? getCardImageUrl(card) : CARD_BACK_URL;
   const displaySrc = imgError ? CARD_FALLBACK_URL : frontSrc;
-  const delay = dealIndex * 0.15;
+  const delay = dealIndex * 0.05;
 
   return (
     <motion.div
       className={`playing-card ${highlight ? 'highlight' : ''} ${className ?? ''}`}
       style={{ width: w, height: h, position: 'relative' }}
-      // 1) Вылет из колоды
       initial={{ x: DEAL_ORIGIN.x, y: DEAL_ORIGIN.y, scale: 0.4, opacity: 0, rotate: DEAL_ORIGIN.rotate }}
       animate={{ x: 0, y: 0, scale: 1, opacity: 1, rotate: 0 }}
-      transition={{ type: 'spring', stiffness: 260, damping: 22, delay }}
+      transition={{ type: 'spring', stiffness: 400, damping: 30, delay }}
     >
       <motion.div
         className="card-inner"
-        // ✅ КЛЮЧЕВОЕ: initial = целевое состояние, чтобы рубашка была СРАЗУ
         initial={{ rotateY: faceUp ? 0 : 180 }}
         animate={{ rotateY: faceUp ? 0 : 180 }}
         transition={{ duration: 0.45, ease: 'easeInOut' }}
