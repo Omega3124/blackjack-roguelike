@@ -1,0 +1,33 @@
+{
+  "name": "blackjack-roguelike",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "vitest",
+    "test:run": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@types/node": "*",
+    "@types/seedrandom": "*",
+    "@vitest/coverage-v8": "*",
+    "@vitest/ui": "*",
+    "eslint": "*",
+    "eslint-config-prettier": "*",
+    "prettier": "*",
+    "tsx": "*",
+    "typescript": "*",
+    "typescript-eslint": "*",
+    "vitest": "*"
+  },
+  "dependencies": {
+    "framer-motion": "^14.14.0",
+    "seedrandom": "*"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,15 @@
+[33mcommit 3798115ce6964670d866889287da9e31c3023a81[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m)[m
+Author: No <hzshnikqwerty@gmail.com>
+Date:   Tue Nov 24 19:51:21 2026 +0300
+
+    feat: infinite mode, tarot perks integration, dealer difficulty scaling, balance fixes, tests
+
+ src/core/deck.ts         |  86 [32m+++++++[m[31m------[m
+ src/core/game.ts         | 238 [32m+++++++++++++++++++++[m[31m---------------[m
+ src/roguelike/perks.ts   |  70 [32m++++++[m[31m-----[m
+ src/roguelike/run.ts     |  71 [32m++++++++[m[31m---[m
+ tests/game.test.ts       |   8 [32m+[m[31m-[m
+ tests/perks.test.ts      | 171 [32m++++++++++++++++++++++++++[m
+ tests/simulation.test.ts | 140 [32m++++++++++++++++++++++[m
+ ui/src/App.tsx           | 305 [32m+++++++++++++++++++++++++++++++++++[m[31m------------[m
+ 8 files changed, 833 insertions(+), 256 deletions(-)
