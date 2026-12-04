@@ -380,7 +380,11 @@ export class BlackjackGame {
     while (calculateHandScore(dealerHand).total < this.dealerStandThreshold) {
       dealerHand = [...dealerHand, this.deck.draw()];
     }
+<<<<<<< HEAD
     // Башня: только если у дилера ровно 17
+=======
+    // Башня: только если у дилера ровно threshold
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
     if (this.perks.includes('the_tower') && !this.towerApplied) {
       const dealerScore = calculateHandScore(dealerHand).total;
       if (dealerScore === this.dealerStandThreshold) {
@@ -539,9 +543,16 @@ export class BlackjackGame {
     if (!this.perks.includes('death')) {
       return false;
     }
+<<<<<<< HEAD
     const playerHand: Card[] = [this.deck.draw(), this.deck.draw()];
     if (this.state.state === 'dealing') {
       const dealerHand = this.state.dealerHand;
+=======
+    this.deck.shuffle();
+    const playerHand: Card[] = [this.deck.draw(), this.deck.draw()];
+    const dealerHand: Card[] = [this.deck.draw(), this.deck.draw()];
+    if (this.state.state === 'dealing') {
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
       this.state = { state: 'dealing', playerHand, dealerHand };
     } else {
       const playerState = this.state as any;
@@ -551,12 +562,18 @@ export class BlackjackGame {
         currentHandIndex: 0,
         bets: [this.bet],
         splitAces: false,
+<<<<<<< HEAD
         insuranceBet: 0
+=======
+        insuranceBet: 0,
+        dealerHand
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
       };
     }
     return true;
   }
 
+<<<<<<< HEAD
  wheel(): boolean {
   if (this.state.state !== 'playerTurn') {
     return false;
@@ -582,6 +599,31 @@ export class BlackjackGame {
   this.wheelUsed = true;
   this.lastDrawnCard = null;
   return true;
+=======
+  wheel(): boolean {
+    if (this.state.state !== 'playerTurn') {
+      return false;
+    }
+    if (!this.perks.includes('the_wheel') || this.wheelUsed) {
+      return false;
+    }
+    this.deck.shuffle();
+    const playerHand: Card[] = [this.deck.draw(), this.deck.draw()];
+    const dealerHand: Card[] = [this.deck.draw(), this.deck.draw()];
+    const playerState = this.state as any;
+    this.state = {
+      ...playerState,
+      playerHands: [playerHand],
+      currentHandIndex: 0,
+      bets: [this.bet],
+      splitAces: false,
+      insuranceBet: 0,
+      dealerHand
+    };
+    this.wheelUsed = true;
+    this.lastDrawnCard = null;
+    return true;
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
   }
 
   getDealerHiddenCard(): Card | null {

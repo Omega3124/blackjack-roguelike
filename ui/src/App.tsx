@@ -209,7 +209,11 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     forceUpdate(n => n + 1);
   };
 
+<<<<<<< HEAD
   // ----------- ДЕЙСТВИЯ ----------
+=======
+  // ========== ДЕЙСТВИЯ ==========
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
   const handleAction = (action: 'hit' | 'stand' | 'double' | 'split' | 'insurance' | 'reroll' | 'wheel') => {
     if (!game) return;
     try {
@@ -336,6 +340,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       return { score, outcome };
     });
 
+<<<<<<< HEAD
     // ириски, получаешь хп процентарно зависящее от славки
     const hp = runManager.getHp();
     const riskRatio = hp > 0 ? totalStake / hp : 0;
@@ -356,6 +361,35 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
         setMessage(prev => `${prev} |  Риск вознаграждён! +${actualGain} макс. HP`);
       }
       setSmallBetStreak(0);
+=======
+    // Риски
+    const maxHp = runManager.getMaxHp();
+    const hp = runManager.getHp();
+    const riskRatio = maxHp > 0 ? totalStake / maxHp : 0;
+    const isWin = st.result === 'playerWin' || st.result === 'blackjack';
+    const isRich = hp > maxHp * 0.5;
+
+    if (isWin) {
+      if (riskRatio >= 0.5) {
+        runManager.increaseMaxHp(5);
+        setMessage(prev => `${prev} | Риск вознаграждён. +5 макс. HP`);
+      }
+      setSmallBetStreak(0);
+    } else {
+      if (riskRatio <= 0.2 && isRich) {
+        const newStreak = smallBetStreak + 1;
+        setSmallBetStreak(newStreak);
+        if (newStreak >= 2) {
+          runManager.decreaseMaxHp(5);
+          setSmallBetStreak(0);
+          setMessage(prev => `${prev} | 2 осторожные игры. -5 макс. HP`);
+        } else {
+          setMessage(prev => `${prev} | Осторожная игра ${newStreak}/2`);
+        }
+      } else {
+        setSmallBetStreak(0);
+      }
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
     }
 
     const hpBefore = runManager.getHp();
@@ -405,7 +439,10 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
   };
 
   const selectPerk = (perk: Perk) => {
+<<<<<<< HEAD
 
+=======
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
     if (perk.id === 'the_fool') {
       const e = getRandomFoolEffect();
       setFoolEffect(e);
@@ -413,10 +450,31 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       runManager.setFoolEffect(e.id);
       runManager.addPerk(perk.id);
       setShowPerkSelection(false);
+<<<<<<< HEAD
       setMessage(`Шут: ${e.name} (${e.description})`);
       saveRunToDb();
       return forceUpdate(n => n + 1);
     }
+=======
+
+  
+      if (e.id === 'fool_heal') {
+        runManager.heal(10);
+        setMessage(`Шут: ${e.name}! +10 HP`);
+      } else if (e.id === 'fool_max_hp') {
+        runManager.increaseMaxHp(10);
+        setMessage(`Шут: ${e.name}! +10 к макс. HP`);
+      } else if (e.id === 'fool_curse') {
+        runManager.heal(-10)
+        setMessage(`Шут: ${e.name}! -10 HP после следующей игры`);
+      } else {
+        setMessage(`Шут: ${e.name} (${e.description})`);
+      }
+
+      saveRunToDb();
+      return forceUpdate(n => n + 1);
+    } 
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
 
 
     if (perk.id === 'the_magician') {
@@ -460,7 +518,11 @@ const cancelPerk = () => {
   setPendingPerk(null);
 };
 
+<<<<<<< HEAD
   // ---------- РЕНДЕР -----------
+=======
+  // ========== РЕНДЕР ==========
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
   const st = game?.getState();
   const rs = runManager.getState();
 
@@ -508,7 +570,11 @@ const cancelPerk = () => {
     return `${rank} ${suit}`;
   };
 
+<<<<<<< HEAD
   // ------------ ЭКРАН РЕЗУЛЬТАТОВ -------------
+=======
+  // ========== ЭКРАН РЕЗУЛЬТАТОВ ==========
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
   if (screen === 'results' && lastResult) {
     const isBust = lastResult.playerBust;
     const title = isBust ? 'BUST!' :
@@ -579,7 +645,11 @@ const cancelPerk = () => {
     );
   }
 
+<<<<<<< HEAD
   // ----------- ГЛАВНЫЙ / ИГРА -----------
+=======
+  // ========== ГЛАВНЫЙ / ИГРА ==========
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
   return (
     <div style={{ width: '800px', height: '100vh', margin: '0 auto', background: '#1a1a2e', color: 'white', fontFamily: 'Arial', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
       <div style={{ flex: 1, padding: '20px', overflow: 'hidden' }}>
@@ -624,7 +694,11 @@ const cancelPerk = () => {
           <div style={{ textAlign: 'center', padding: '20px' }}>
             <div style={{ fontSize: '20px', marginBottom: '15px' }}>Ставка: <strong style={{ color: '#f39c12' }}>{currentBet} HP</strong></div>
             
+<<<<<<< HEAD
             {/* при 5 хп нет софтлока */}
+=======
+            {/* ✅ Ползунок или квадрат */}
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
             {runManager.getHp() > 5 ? (
               <>
                 <input 
@@ -657,6 +731,7 @@ const cancelPerk = () => {
             </button>
             
             {runManager.isMoonActive() && <div style={{ marginTop: '15px', padding: '10px', background: '#9b59b6', borderRadius: '8px' }}>Реальная ставка: {currentBet * 2} HP</div>}
+<<<<<<< HEAD
               {currentBet / runManager.getHp() >= 0.8 && (
                 <div style={{ marginTop: '10px', padding: '10px', background: '#e74c3c', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>ALL-IN! При победе +20 к макс. HP</div>
               )}
@@ -671,6 +746,20 @@ const cancelPerk = () => {
               )}
               </div>
             )}
+=======
+            {currentBet / runManager.getHp() >= 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#e74c3c', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>
+                Ва-банк! При победе +5 к макс. HP
+              </div>
+            )}
+            {currentBet / runManager.getHp() <= 0.2 && runManager.getHp() > runManager.getMaxHp() * 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#95a5a6', borderRadius: '8px', fontSize: '14px' }}>
+                Осторожная ставка. 2 проигрыша подряд = -5 макс. HP
+              </div>
+            )}
+          </div>
+        )}
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
 
         {screen === 'playing' && game && st && (
           <div>
@@ -705,8 +794,13 @@ const cancelPerk = () => {
                   {st.playerHands[st.currentHandIndex][0].rank === st.playerHands[st.currentHandIndex][1].rank && <button onClick={() => handleAction('split')} style={buttonStyle}>Split</button>}
                 </>)}
                 {st.insuranceAvailable && st.insuranceBet === 0 && <button onClick={() => handleAction('insurance')} style={buttonStyle}>Insurance</button>}
+<<<<<<< HEAD
                 {game.hasPerk('death') && !runManager.isPerkUsed('death') && <button onClick={() => handleAction('reroll')} style={{ ...buttonStyle, background: '#9b59b6' }}>Пересдать</button>}
                 {game.hasPerk('the_wheel') && !runManager.isPerkUsed('the_wheel') && <button onClick={() => handleAction('wheel')} style={{ ...buttonStyle, background: '#f39c12' }}>Колесо</button>}
+=======
+                {game.hasPerk('death') && !runManager.isPerkUsed('death') && <button onClick={() => handleAction('reroll')} style={{ ...buttonStyle, background: '#9b59b6' }}>💀 Пересдать</button>}
+                {game.hasPerk('the_wheel') && !runManager.isPerkUsed('the_wheel') && <button onClick={() => handleAction('wheel')} style={{ ...buttonStyle, background: '#f39c12' }}>🎡 Колесо</button>}
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
               </>)}
             </div>
           </div>
@@ -856,12 +950,21 @@ const cancelPerk = () => {
                 lines={[
                   'Башня: дилер берёт 1 карту при 17 очках (один раз за локацию)',
                   'Солнце: +5 max HP при переборе дилера (один раз за локацию)',
+<<<<<<< HEAD
                   'Смерть: пересдать свои карты (один раз за локацию)',
                   'Маг: подсмотреть скрытую карту дилера (один раз за локацию)',
                   'Справедливость: при проигрыше теряешь на 5 HP меньше (мин. -5)',
                   'Колесо: заменить все карты (один раз за локацию)',
                   'Шут: случайный эффект из 7 вариантов',
                   'Повешенный: поражение в ничью (один раз за локацию)',
+=======
+                  'Смерть: пересдать карты (одноразовое)',
+                  'Маг: подсмотреть скрытую карту дилера (одноразовое)',
+                  'Справедливость: при проигрыше теряешь на 5 HP меньше (мин. -5)',
+                  'Колесо: заменить карты (одноразовое)',
+                  'Шут: случайный эффект из 7 вариантов',
+                  'Повешенный: поражение → ничья (одноразовое)',
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
                   'Луна: следующая ставка ×2',
                 ]}
               />
@@ -869,10 +972,16 @@ const cancelPerk = () => {
               <Section
                 title="Риск и награда"
                 lines={[
+<<<<<<< HEAD
                 'Ставка 80% и больше HP (ALL-IN): при победе +20 к макс. HP',
                 'Ставка 50-80% HP: при победе +10 к макс. HP',
                 'Ставка 30-50% HP: при победе +5 к макс. HP',
                 'Ставка 20% HP и меньше (если HP больше 50%): 2 проигрыша подряд = -10 макс. HP (-15 если maxHp > 100)',
+=======
+                'Ставка ≥50% HP: при победе +5 к макс. HP',
+                'Ставка ≤20% HP (если HP >50%): 2 проигрыша подряд = -5 к макс. HP',
+                'Средние ставки: без штрафов и бонусов',
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
                 ]}
               />
               
@@ -929,7 +1038,11 @@ const cancelPerk = () => {
   );
 }
 
+<<<<<<< HEAD
 // ------------ ВСПОМОГАТЕЛЬНЫЕ ------------
+=======
+// ========== ВСПОМОГАТЕЛЬНЫЕ ==========
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
 const buttonStyle: React.CSSProperties = { padding: '12px 24px', fontSize: '16px', background: '#0f3460', color: 'white', border: '2px solid #e94560', borderRadius: '8px', cursor: 'pointer', minWidth: '100px' };
 const navBtn = (c: string): React.CSSProperties => ({ padding: '10px 20px', background: c, color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' });
 const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 };

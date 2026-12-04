@@ -77,7 +77,11 @@ export class RunManager {
   }
 
   increaseMaxHp(a: number): void {
+<<<<<<< HEAD
     const cap = 250; // max maxHp
+=======
+    const cap = 150;
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
     if (this.state.maxHp < cap) {
       const d = Math.min(a, cap - this.state.maxHp);
       this.state.maxHp += d;

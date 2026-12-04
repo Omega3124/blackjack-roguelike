@@ -23,9 +23,14 @@ export class Deck {
     return deck;
   }
 
+<<<<<<< HEAD
   shuffle(seed?: string | number): void {
     const rng = seed !== undefined ? new SeededRNG(seed) : this.rng;
     this.cards = rng.shuffle(this.cards);
+=======
+  shuffle(): void {
+    this.cards = this.rng.shuffle(this.cards);
+>>>>>>> a40c36a9f6116633fe6c94b32a45b14a80d313b1
   }
 
   remaining(): number {
