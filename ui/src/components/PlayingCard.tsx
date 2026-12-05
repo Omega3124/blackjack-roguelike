@@ -17,7 +17,14 @@ interface Props {
   size?: CardSize;
   highlight?: boolean;
   className?: string;
+  skin?: string;
 }
+
+const SKIN_BACKS: Record<string, string> = {
+  'default': CARD_BACK_URL,
+  'red': '/card-backs/red.png',
+  'gold': '/card-backs/gold.png'
+};
 
 export function PlayingCard({
   card,
@@ -26,14 +33,17 @@ export function PlayingCard({
   size = 'md',
   highlight = false,
   className,
+  skin='default',
 }: Props) {
   const { w, h } = CARD_SIZES[size];
   const [imgError, setImgError] = useState(false);
 
   const frontSrc = card ? getCardImageUrl(card) : CARD_BACK_URL;
+  const backSrc = SKIN_BACKS[skin] || CARD_BACK_URL;
   const displaySrc = imgError ? CARD_FALLBACK_URL : frontSrc;
   const delay = dealIndex * 0.05;
 
+  
   return (
     <motion.div
       className={`playing-card ${highlight ? 'highlight' : ''} ${className ?? ''}`}
@@ -58,11 +68,11 @@ export function PlayingCard({
         />
         <img
           className="card-face card-back"
-          src={CARD_BACK_URL}
+          src={backSrc}
           alt="back"
           draggable={false}
         />
       </motion.div>
     </motion.div>
   );
-}
+} 

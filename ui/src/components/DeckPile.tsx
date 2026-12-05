@@ -1,16 +1,14 @@
-import { CARD_BACK_URL, CARD_SIZES } from '../lib/cardAssets';
+import { skinBacks, CARD_SIZES } from '../lib/cardAssets';
 
 interface Props {
   remaining: number;
   max?: number;
+  skin?: string;
 }
 
-/**
- * Стопка рубашек в углу стола.
- * "Тает" по мере раздачи карт.
- */
-export function DeckPile({ remaining, max = 52 }: Props) {
+export function DeckPile({ remaining, max = 52, skin='default' }: Props) {
   const { w, h } = CARD_SIZES.md;
+  const backSrc = skinBacks[skin] ?? skinBacks['default'];
   const layers = Math.max(1, Math.min(6, Math.ceil((remaining / max) * 6)));
 
   return (
@@ -32,7 +30,7 @@ export function DeckPile({ remaining, max = 52 }: Props) {
         >
           <img
             className="card-face"
-            src={CARD_BACK_URL}
+            src={backSrc}
             alt=""
             draggable={false}
             style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }}

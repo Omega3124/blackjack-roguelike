@@ -37,11 +37,13 @@ export function calculateHandScore(cards: readonly Card[]) : HandScore{
     isBust: total >21
    };
 }
+
 export function isBlackjack(cards: readonly Card[]): boolean {
     if(cards.length !==2) return false;
     const score = calculateHandScore(cards);
     return score.total ===21;
 }
+
 export function isBust(cards: readonly Card[]): boolean{
     return calculateHandScore(cards).isBust;
 }

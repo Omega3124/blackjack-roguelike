@@ -1,28 +1,18 @@
-import { useState, useEffect } from 'react';
-import type { GameState } from '../../../src/core/types';
+import type { GameState, Card } from '../../../src/core/types';
 import { PlayingCard } from './PlayingCard';
 import { DeckPile } from './DeckPile';
 
 interface Props {
   state: GameState;
   deckRemaining: number;
+  skin?: string;
 }
 
 function dealIndex(side: 'player' | 'dealer', cardIndex: number, handOffset = 0): number {
   return side === 'player' ? cardIndex + handOffset * 4 : 2 + cardIndex;
 }
 
-export function GameTable({ state, deckRemaining }: Props) {
-  const [dealerCardsRevealed, setDealerCardsRevealed] = useState(false);
-
-  // Сбрасываем анимацию при новой раздаче
-  useEffect(() => {
-    if (state.state === 'dealing' || state.state === 'playerTurn') {
-      setDealerCardsRevealed(false);
-    }
-  }, [state.state]);
-
-  // Показываем стол только во время активной игры
+export function GameTable({ state, deckRemaining, skin='default' }: Props) {
   if (
     state.state !== 'playerTurn' &&
     state.state !== 'dealing' &&
@@ -33,22 +23,16 @@ export function GameTable({ state, deckRemaining }: Props) {
   }
 
   const playerHands: Card[][] =
-    state.state === 'dealing'
-      ? [state.playerHand]
-      : state.playerHands;
+    state.state === 'dealing' ? [state.playerHand] : state.playerHands;
   const dealerHand = state.dealerHand;
-
-  // Карты дилера открыты если: игра закончена ИЛИ анимация завершена
   const showDealerHole =
-    state.state === 'dealerTurn' || 
-    state.state === 'gameOver' || 
-    dealerCardsRevealed;
+    state.state === 'dealerTurn' || state.state === 'gameOver';
 
   return (
-    <div className="game-table" style={{ position: 'relative', padding: '20px 0' }}>
+    <div className="game-table" style={{ position: 'relative', padding: '20px 0', overflow: 'hidden' }}>
       {/* Колода в правом верхнем углу */}
       <div style={{ position: 'absolute', top: 10, right: 20 }}>
-        <DeckPile remaining={deckRemaining} />
+        <DeckPile remaining={deckRemaining} skin={skin} />
       </div>
 
       {/* Карты дилера */}
@@ -64,6 +48,7 @@ export function GameTable({ state, deckRemaining }: Props) {
                 card={card}
                 faceUp={faceUp}
                 dealIndex={dealIndex('dealer', i)}
+                skin={skin}
               />
             );
           })}
@@ -93,12 +78,13 @@ export function GameTable({ state, deckRemaining }: Props) {
                 className={`hand-group ${isCurrentHand ? 'active-hand' : ''}`}
                 style={{
                   display: 'flex',
-                  gap: 8,
+                  gap: 10,
                   padding: isCurrentHand ? 10 : 0,
                   borderRadius: 12,
                   border: isCurrentHand ? '2px solid #e94560' : '2px solid transparent',
                   background: isCurrentHand ? 'rgba(233,69,96,0.08)' : 'transparent',
                   transition: 'all 0.3s',
+                  overflow: 'hidden',
                 }}
               >
                 {hand.map((card, cardIdx) => (
@@ -108,6 +94,7 @@ export function GameTable({ state, deckRemaining }: Props) {
                     faceUp
                     dealIndex={dealIndex('player', cardIdx, handIdx)}
                     highlight={isCurrentHand}
+                    skin={skin}
                   />
                 ))}
               </div>
@@ -118,5 +105,3 @@ export function GameTable({ state, deckRemaining }: Props) {
     </div>
   );
 }
-
-import type { Card } from '../../../src/core/types';

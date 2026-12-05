@@ -2,12 +2,12 @@ import { useState, useEffect } from 'react';
 import { BlackjackGame } from '../../src/core/game';
 import { createRunManager } from '../../src/roguelike/run';
 import { getRandomPerks, getRandomFoolEffect, getPerkById, type Perk } from '../../src/roguelike/perks';
-import { calculateHandScore, isBlackjack } from '../../src/core/hand';
+import { calculateHandScore } from '../../src/core/hand';
 import { GameTable } from './components/GameTable';
+import { skinBacks } from './lib/cardAssets';
 import { Deck } from '../../src/core/deck';
 import { TarotCard } from './components/TarotCard';
 import { Login } from './components/Login';
-
 
 type Screen = 'main' | 'playing' | 'results';
 type Modal = 'none' | 'stats' | 'rules';
@@ -20,7 +20,7 @@ interface GameResult {
   dealerScore: number;
   playerBust?: boolean;
   dealerBust?: boolean;
-  hands?: {score: number,outcome: string }[];
+  hands?: { score: number; outcome: string }[];
   hpChange: number;
 }
 
@@ -31,9 +31,7 @@ interface Stats {
   cards: any;
 }
 
-// ============================================================
-// AUTH GATE
-// ============================================================
+// Аутентификация
 function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
 
@@ -53,9 +51,8 @@ function App() {
   return <Game key={token} token={token} onLogout={handleLogout} />;
 }
 
-// ============================================================
-// GAME
-// ============================================================
+// ИГРА
+
 function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [screen, setScreen] = useState<Screen>('main');
   const [modal, setModal] = useState<Modal>('none');
@@ -87,12 +84,23 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
   const [deck, setDeck] = useState<Deck>(() => new Deck(`run-${Date.now()}`));
   const [smallBetStreak, setSmallBetStreak] = useState(0);
 
-  // Загрузка настроек из БД
+  const [coins, setCoins] = useState(0);
+  const [ownedSkins, setOwnedSkins] = useState<string[]>(['default']);
+  const [activeSkin, setActiveSkin] = useState('default');
+  const [showShop, setShowShop] = useState(false);
+
+  // Загрузка данных из БД
   useEffect(() => {
     if (!token) return;
-    fetch('http://localhost:3001/api/settings', { headers: { Authorization: `Bearer ${token}` } })
+    fetch('http://localhost:3001/api/user', { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.ok ? r.json() : null)
-      .then(d => d && setShowLogoutWarning(d.showLogoutWarning))
+      .then(d => {
+        if (d) {
+          setCoins(d.coins);
+          setOwnedSkins(d.ownedSkins);
+          setActiveSkin(d.activeSkin);
+        }
+      })
       .catch(() => {});
   }, [token]);
 
@@ -119,7 +127,36 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     onLogout();
   };
 
-  // ========== СОХРАНЕНИЕ В БД ==========
+  const buySkin = async (skinId: string) => {
+    try {
+      const r = await fetch('http://localhost:3001/api/shop/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ skinId })
+      });
+      if (r.ok) {
+        const d = await r.json();
+        setCoins(d.coins);
+        setOwnedSkins(d.ownedSkins);
+      }
+    } catch (e) { console.error(e); }
+  };
+
+  const applySkin = async (skinId: string) => {
+    try {
+      const r = await fetch('http://localhost:3001/api/shop/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ skinId })
+      });
+      if (r.ok) {
+        const d = await r.json();
+        setActiveSkin(d.activeSkin);
+      }
+    } catch (e) { console.error(e); }
+  };
+
+  // Сохранение
   const saveRunToDb = async () => {
     const rs = runManager.getState();
     const body = JSON.stringify({
@@ -146,11 +183,15 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
 
   const saveGameSession = async (result: string, hpB: number, hpA: number, bet: number, floor: number) => {
     try {
-      await fetch('http://localhost:3001/api/sessions', {
+      const r = await fetch('http://localhost:3001/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ bet, hpBefore: hpB, hpAfter: hpA, result, floor, runId })
       });
+      if (r.ok) {
+        const d = await r.json();
+        if (typeof d.coins === 'number') setCoins(d.coins);
+      }
     } catch (e) { console.error(e); }
   };
 
@@ -161,7 +202,21 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     } catch (e) { console.error(e); }
   };
 
-  // ========== ЗАБЕГ ==========
+  const loadUser = async () => {
+    try {
+      const r = await fetch('http://localhost:3001/api/user', { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) {
+        const d = await r.json();
+        setCoins(d.coins);
+        setOwnedSkins(d.ownedSkins);
+        setActiveSkin(d.activeSkin);
+      }
+    } catch (e) { console.error(e); }
+  };
+
+  useEffect(() => { loadUser(); }, [token]);
+
+  // Забег
   const startNewRun = () => {
     runManager.startNewRun();
     setDeck(new Deck(`run-${Date.now()}`));
@@ -175,27 +230,21 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
 
   const startGame = (bet: number) => {
     const hp = runManager.getHp();
-    const actualBet = Math.min(bet, hp);
     if (bet <= 0 || bet > hp) return setMessage('Некорректная ставка');
     setCurrentBet(bet);
     const ng = new BlackjackGame(`game-${Date.now()}`, deck);
-
     ng.setDealerDifficulty(runManager.getCurrentFloor());
-
     if (runManager.isMoonActive()) { ng.activateMoon(); runManager.setMoonActive(false); }
     if (runManager.getPerks().includes('the_magician') && !runManager.isPerkUsed('the_magician')) { ng.activateMagician(); }
-    
     ng.startGame(bet, hp, runManager.getPerks());
-
     const fid = runManager.getFoolEffect();
     if (fid) { ng.applyFoolEffect(fid); runManager.setFoolEffect(null); }
-
     ng.deal();
     const st = ng.getState();
     if (st.state === 'gameOver') {
       setGame(ng);
       setScreen('playing');
-      setMessage(st.result === 'blackjack' ? 'BLACKJACK!' : 
+      setMessage(st.result === 'blackjack' ? 'BLACKJACK!' :
                 st.result === 'playerWin' ? 'Удача Шута!' :
                 st.result === 'push' ? 'Ничья!' : 'Дилер с блэкджеком!');
       forceUpdate(n => n + 1);
@@ -209,7 +258,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     forceUpdate(n => n + 1);
   };
 
-  // ========== ДЕЙСТВИЯ ==========
+  // Возможные действия
   const handleAction = (action: 'hit' | 'stand' | 'double' | 'split' | 'insurance' | 'reroll' | 'wheel') => {
     if (!game) return;
     try {
@@ -268,7 +317,6 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     }
     if (st.state === 'dealerTurn') {
       g.dealerDrawOne();
-
       forceUpdate(n => n + 1);
       const n = g.getState();
       if (n.state === 'gameOver') {
@@ -283,6 +331,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     const payout = g.getPayout();
     const totalStake = g.getTotalStake();
     let hpChange = payout - totalStake;
+
     const pScores = st.playerHands.map((h: any[]) => calculateHandScore(h).total);
     const dScore = calculateHandScore(st.dealerHand).total;
     const allBust = pScores.every((s: number) => s > 21);
@@ -301,24 +350,12 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     if (g.isHangedManUsed() && !runManager.isPerkUsed('the_hanged_man')) {
       runManager.usePerk('the_hanged_man');
     }
-    const foolEffect = g.getFoolEffectId();
-    if (foolEffect === 'fool_heal') {
-      runManager.heal(10);
-      setMessage('Исцеление: +10 HP.');
-    } else if (foolEffect === 'fool_curse') {
-      hpChange -= 10;
-      setMessage('Проклятие: -10 HP.');
-    } else if (foolEffect === 'fool_max_hp') {
-      runManager.heal(10);
-      setMessage('Стойкость: +10 HP.');
-    } else if (foolEffect === 'fool_free_bet' && hpChange < 0) {
-      hpChange = 0;
-      setMessage('Бесплатная игра: HP не потеряно.');
-    }
+    
     if (g.getFoolEffectId()) {
       runManager.removePerk('the_fool');
       runManager.setFoolEffect(null);
     }
+
     if (g.isMagicianActive() && !runManager.isPerkUsed('the_magician')) {
       runManager.usePerk('the_magician');
       runManager.removePerk('the_magician');
@@ -336,7 +373,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       return { score, outcome };
     });
 
-    // Риски
+    // Риски и награды
     const maxHp = runManager.getMaxHp();
     const hp = runManager.getHp();
     const riskRatio = maxHp > 0 ? totalStake / maxHp : 0;
@@ -344,9 +381,16 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     const isRich = hp > maxHp * 0.5;
 
     if (isWin) {
-      if (riskRatio >= 0.5) {
-        runManager.increaseMaxHp(5);
-        setMessage(prev => `${prev} | Риск вознаграждён. +5 макс. HP`);
+      let bonus = 0;
+      if (riskRatio >= 0.8) bonus = 20;
+      else if (riskRatio >= 0.5) bonus = 10;
+      else if (riskRatio >= 0.3) bonus = 5;
+      bonus = Math.min(bonus, 20);
+      const maxHpBefore = runManager.getMaxHp();
+      runManager.increaseMaxHp(bonus);
+      const actualGain = runManager.getMaxHp() - maxHpBefore;
+      if (actualGain > 0) {
+        setMessage(prev => `${prev} | Риск вознаграждён! +${actualGain} макс. HP`);
       }
       setSmallBetStreak(0);
     } else {
@@ -354,9 +398,10 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
         const newStreak = smallBetStreak + 1;
         setSmallBetStreak(newStreak);
         if (newStreak >= 2) {
-          runManager.decreaseMaxHp(5);
+          const penalty = maxHp > 100 ? 15 : 10;
+          runManager.decreaseMaxHp(penalty);
           setSmallBetStreak(0);
-          setMessage(prev => `${prev} | 2 осторожные игры. -5 макс. HP`);
+          setMessage(prev => `${prev} | 2 осторожные игры. -${penalty} макс. HP`);
         } else {
           setMessage(prev => `${prev} | Осторожная игра ${newStreak}/2`);
         }
@@ -372,6 +417,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     if (currentBet > runManager.getHp()) {
       setCurrentBet(runManager.getHp());
     }
+
     setLastResult({
       result: st.result, payout, totalStake,
       playerScore: pScores[0], dealerScore: dScore,
@@ -379,6 +425,7 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       hands: handsInfo,
       hpChange: hpChange
     });
+
     setIsDealerPlaying(false);
     setGame(null);
     setScreen('results');
@@ -393,11 +440,9 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       return;
     }
     runManager.advanceFloor();
-
     if (currentBet > runManager.getHp()) {
       setCurrentBet(runManager.getHp());
     }
-
     if (runManager.isNewLocation()) {
       runManager.onNewLocation();
       setSmallBetStreak(0);
@@ -419,8 +464,6 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       runManager.setFoolEffect(e.id);
       runManager.addPerk(perk.id);
       setShowPerkSelection(false);
-
-  
       if (e.id === 'fool_heal') {
         runManager.heal(10);
         setMessage(`Шут: ${e.name}! +10 HP`);
@@ -428,17 +471,14 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
         runManager.increaseMaxHp(10);
         setMessage(`Шут: ${e.name}! +10 к макс. HP`);
       } else if (e.id === 'fool_curse') {
-        runManager.heal(-10)
+        runManager.heal(-10);
         setMessage(`Шут: ${e.name}! -10 HP после следующей игры`);
       } else {
         setMessage(`Шут: ${e.name} (${e.description})`);
       }
-
       saveRunToDb();
       return forceUpdate(n => n + 1);
-    } 
-
-
+    }
     if (perk.id === 'the_magician') {
       runManager.addPerk(perk.id);
       setShowPerkSelection(false);
@@ -446,7 +486,6 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       saveRunToDb();
       return forceUpdate(n => n + 1);
     }
-
     if (perk.id === 'the_moon') {
       runManager.setMoonActive(true);
       runManager.addPerk(perk.id);
@@ -455,7 +494,6 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
       saveRunToDb();
       return forceUpdate(n => n + 1);
     }
-
     runManager.addPerk(perk.id);
     setShowPerkSelection(false);
     setMessage(`Перк "${perk.name}" добавлен!`);
@@ -463,24 +501,24 @@ function Game({ token, onLogout }: { token: string; onLogout: () => void }) {
     forceUpdate(n => n + 1);
   };
 
-const choosePerk = (perk: Perk) => {
-  setPendingPerk(perk);
-  setShowPerkModal(true);
-};
+  const choosePerk = (perk: Perk) => {
+    setPendingPerk(perk);
+    setShowPerkModal(true);
+  };
 
-const confirmPerk = () => {
-  if (!pendingPerk) return;
-  selectPerk(pendingPerk);
-  setShowPerkModal(false);
-  setPendingPerk(null);
-};
+  const confirmPerk = () => {
+    if (!pendingPerk) return;
+    selectPerk(pendingPerk);
+    setShowPerkModal(false);
+    setPendingPerk(null);
+  };
 
-const cancelPerk = () => {
-  setShowPerkModal(false);
-  setPendingPerk(null);
-};
+  const cancelPerk = () => {
+    setShowPerkModal(false);
+    setPendingPerk(null);
+  };
 
-  // ========== РЕНДЕР ==========
+  // Рендеринг
   const st = game?.getState();
   const rs = runManager.getState();
 
@@ -528,13 +566,13 @@ const cancelPerk = () => {
     return `${rank} ${suit}`;
   };
 
-  // ========== ЭКРАН РЕЗУЛЬТАТОВ ==========
+  // Экран результатов
   if (screen === 'results' && lastResult) {
     const isBust = lastResult.playerBust;
     const title = isBust ? 'BUST!' :
-                  lastResult.result === 'blackjack' ? 'BLACKJACK!' :
-                  lastResult.result === 'playerWin' ? 'Победа' :
-                  lastResult.result === 'push' ? 'Ничья' : 'Проигрыш';
+      lastResult.result === 'blackjack' ? 'BLACKJACK!' :
+      lastResult.result === 'playerWin' ? 'Победа' :
+      lastResult.result === 'push' ? 'Ничья' : 'Проигрыш';
 
     return (
       <div style={{ width: '800px', height: '100vh', margin: '0 auto', background: '#1a1a2e', color: 'white',
@@ -599,7 +637,7 @@ const cancelPerk = () => {
     );
   }
 
-  // ========== ГЛАВНЫЙ / ИГРА ==========
+  // Главный экран / игровой экран
   return (
     <div style={{ width: '800px', height: '100vh', margin: '0 auto', background: '#1a1a2e', color: 'white', fontFamily: 'Arial', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
       <div style={{ flex: 1, padding: '20px', overflow: 'hidden' }}>
@@ -609,6 +647,10 @@ const cancelPerk = () => {
         <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', marginBottom: '15px' }}>
           <button onClick={loadStats} style={navBtn('#3498db')}>Статистика</button>
           <button onClick={() => setModal('rules')} style={navBtn('#9b59b6')}>Правила</button>
+          <button onClick={() => setShowShop(true)} style={navBtn('#f39c12')}>Магазин</button>
+        </div>
+        <div style={{ textAlign: 'center', marginBottom: '10px', fontSize: '16px', color: '#f39c12' }}>
+          Монеты: {coins}
         </div>
 
         {/* Статус */}
@@ -627,9 +669,10 @@ const cancelPerk = () => {
         </div>
         {smallBetStreak > 0 && (
           <div style={{ fontSize: '11px', marginTop: '2px', color: '#e67e22' }}>
-            ⚠️ Серия малых ставок: {smallBetStreak}/2
+            !! Серия малых ставок: {smallBetStreak}/2 !!
           </div>
         )}
+
         {screen === 'main' && !runManager.isRunActive() && (
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '28px', marginBottom: '20px' }}>Забег провален</div>
@@ -643,18 +686,17 @@ const cancelPerk = () => {
         {screen === 'main' && runManager.isRunActive() && !game && (
           <div style={{ textAlign: 'center', padding: '20px' }}>
             <div style={{ fontSize: '20px', marginBottom: '15px' }}>Ставка: <strong style={{ color: '#f39c12' }}>{currentBet} HP</strong></div>
-            
-            {/* ✅ Ползунок или квадрат */}
+            {/* Ползунок и квадрат при 5 хп */}
             {runManager.getHp() > 5 ? (
               <>
-                <input 
-                  type="range" 
-                  min={5} 
-                  max={runManager.getHp()} 
-                  step={5} 
-                  value={currentBet} 
-                  onChange={e => setCurrentBet(Math.min(Number(e.target.value), runManager.getHp()))} 
-                  style={{ width: '80%', maxWidth: '400px', cursor: 'pointer' }} 
+                <input
+                  type="range"
+                  min={5}
+                  max={runManager.getHp()}
+                  step={5}
+                  value={currentBet}
+                  onChange={e => setCurrentBet(Math.min(Number(e.target.value), runManager.getHp()))}
+                  style={{ width: '80%', maxWidth: '400px', cursor: 'pointer' }}
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: '420px', margin: '10px auto 0', fontSize: '12px', color: '#a0a0a0' }}>
                   <span>5 HP</span>
@@ -662,29 +704,39 @@ const cancelPerk = () => {
                 </div>
               </>
             ) : (
-              <div style={{ 
-                width: '20px', 
-                height: '20px', 
-                background: '#f39c12', 
-                borderRadius: '4px', 
+              <div style={{
+                width: '20px',
+                height: '20px',
+                background: '#f39c12',
+                borderRadius: '4px',
                 margin: '10px auto',
                 border: '2px solid #e67e22'
               }} />
             )}
-            
             <button onClick={() => startGame(currentBet)} style={{ marginTop: '20px', padding: '15px 40px', fontSize: '20px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '10px', cursor: 'pointer', fontWeight: 'bold' }}>
               Начать игру ({currentBet} HP)
             </button>
-            
             {runManager.isMoonActive() && <div style={{ marginTop: '15px', padding: '10px', background: '#9b59b6', borderRadius: '8px' }}>Реальная ставка: {currentBet * 2} HP</div>}
-            {currentBet / runManager.getHp() >= 0.5 && (
+
+            {/* Баннеры рисков и наград */}
+            {currentBet / runManager.getHp() >= 0.8 && (
               <div style={{ marginTop: '10px', padding: '10px', background: '#e74c3c', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>
-                Ва-банк! При победе +5 к макс. HP
+                ALL-IN! При победе +20 к макс. HP
+              </div>
+            )}
+            {currentBet / runManager.getHp() >= 0.5 && currentBet / runManager.getHp() < 0.8 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#e67e22', borderRadius: '8px', fontSize: '14px', fontWeight: 'bold' }}>
+                Большой риск — большой куш! При победе +10 к макс. HP
+              </div>
+            )}
+            {currentBet / runManager.getHp() >= 0.3 && currentBet / runManager.getHp() < 0.5 && (
+              <div style={{ marginTop: '10px', padding: '10px', background: '#f39c12', borderRadius: '8px', fontSize: '14px' }}>
+                Хорошая ставка! При победе +5 к макс. HP
               </div>
             )}
             {currentBet / runManager.getHp() <= 0.2 && runManager.getHp() > runManager.getMaxHp() * 0.5 && (
               <div style={{ marginTop: '10px', padding: '10px', background: '#95a5a6', borderRadius: '8px', fontSize: '14px' }}>
-                Осторожная ставка. 2 проигрыша подряд = -5 макс. HP
+                Осторожная ставка. 2 проигрыша подряд = -10 макс. HP
               </div>
             )}
           </div>
@@ -703,7 +755,6 @@ const cancelPerk = () => {
                     Скрытая: {formatCard(game.getDealerHiddenCard()!)}
                   </div>
                 )}
-
                 {game.isTowerApplied() && <div style={{ fontSize: '12px', color: '#f39c12' }}>Башня сработала</div>}
                 {game.isHangedManUsed() && <div style={{ fontSize: '12px', color: '#9b59b6' }}>Повешенный использован</div>}
               </div>
@@ -712,7 +763,7 @@ const cancelPerk = () => {
                 <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#4CAF50' }}>{getPlayerScore()}</div>
               </div>
             </div>
-            <GameTable state={st} deckRemaining={game.getDeckRemaining()} />
+            <GameTable state={st} deckRemaining={game.getDeckRemaining()} skin={activeSkin} />
             <div style={{ marginBottom: '15px', padding: '10px', background: '#fff3cd', borderRadius: '10px', textAlign: 'center', color: '#856404', fontSize: '18px', fontWeight: 'bold' }}>{message}</div>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
               {st.state === 'playerTurn' && !isDealerPlaying && (<>
@@ -753,7 +804,7 @@ const cancelPerk = () => {
                 style={{ width: '120px', height: '180px', objectFit: 'cover', marginBottom: '20px', borderRadius: '8px' }}
                 onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
               />
-              <h2 style={{ color: '#e91e63', marginBottom: '15px' }}>🃏 Шут</h2>
+              <h2 style={{ color: '#e91e63', marginBottom: '15px' }}>Шут</h2>
               <div style={{ fontSize: '24px', fontWeight: 'bold', marginBottom: '10px' }}>{foolEffect.name}</div>
               <div style={{ fontSize: '18px', color: '#a0a0a0', marginBottom: '30px' }}>{foolEffect.description}</div>
               <button onClick={() => setShowFoolModal(false)} style={{ padding: '12px 30px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Понятно!</button>
@@ -774,12 +825,10 @@ const cancelPerk = () => {
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '18px' }}>
                 <TarotCard perk={pendingPerk} width={130} />
               </div>
-
               <h2 style={{ color: '#f39c12', marginBottom: '8px' }}>{pendingPerk.name}</h2>
               <div style={{ fontSize: '16px', color: '#d0d0d0', marginBottom: '24px', fontStyle: 'italic' }}>
                 {pendingPerk.description}
               </div>
-
               <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
                 <button
                   onClick={cancelPerk}
@@ -811,12 +860,6 @@ const cancelPerk = () => {
                 <StatCell label="Blackjack" value={stats.games.blackjacks} color="#9b59b6" />
                 <StatCell label="Win Rate" value={`${stats.games.winRate}%`} />
               </div>
-              <h3 style={{ color: '#3498db', marginBottom: '10px' }}>Перки (всего: {stats.perks.totalUsed})</h3>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '20px' }}>
-                {Object.entries(stats.perks.usage).length ? Object.entries(stats.perks.usage).map(([k, v]) => (
-                  <div key={k} style={{ background: '#0f3460', padding: '8px', borderRadius: '6px', fontSize: '13px' }}>{getPerkName(k)}: <strong>{String(v)}</strong></div>
-                )) : <div style={{ color: '#a0a0a0', fontSize: '13px' }}>Перки не использовались</div>}
-              </div>
               <h3 style={{ color: '#3498db', marginBottom: '10px' }}>Карт взято (≈)</h3>
               <div style={{ background: '#0f3460', padding: '10px', borderRadius: '8px', textAlign: 'center', marginBottom: '20px', fontSize: '24px', fontWeight: 'bold' }}>{stats.cards.estimatedDrawn}</div>
               <button onClick={() => setModal('none')} style={{ width: '100%', padding: '12px', background: '#e74c3c', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>Закрыть</button>
@@ -828,19 +871,16 @@ const cancelPerk = () => {
           <div style={overlay}>
             <div style={{ background: '#16213e', padding: '40px', borderRadius: '15px', maxWidth: '700px', width: '90%', maxHeight: '80vh', overflowY: 'auto' }}>
               <h2 style={{ marginBottom: '20px', textAlign: 'center' }}>Правила</h2>
-              
               <Section
                 title="Цель"
                 lines={['Набрать очков больше, чем у дилера, но не более 21.']}
               />
-              
               <Section
                 title="Карты"
                 lines={[
                   '2–10 = номинал карты; J, Q, K = 10 очков; A (Туз) = 1 или 11 (выбирается автоматически)'
                 ]}
               />
-              
               <Section
                 title="Действия"
                 lines={[
@@ -851,7 +891,6 @@ const cancelPerk = () => {
                   'Insurance — страховка, когда у дилера туз (ставка/2, выплата 2:1)',
                 ]}
               />
-              
               <Section
                 title="Выплаты"
                 lines={[
@@ -861,64 +900,98 @@ const cancelPerk = () => {
                   'Проигрыш: ставка теряется',
                 ]}
               />
-              
               <Section
                 title="Забег"
                 lines={[
                   'Старт: 50 HP, Ставка = часть HP (5, 10, 20...). При смене локации (каждые 5 этажей): +10 HP и сброс одноразовых перков. HP = 0 → забег провален'
                 ]}
               />
-              
               <Section
                 title="Карты Таро"
                 lines={[
                   'Башня: дилер берёт 1 карту при 17 очках (один раз за локацию)',
                   'Солнце: +5 max HP при переборе дилера (один раз за локацию)',
-                  'Смерть: пересдать карты (одноразовое)',
-                  'Маг: подсмотреть скрытую карту дилера (одноразовое)',
+                  'Смерть: пересдать карты (один раз за локацию)',
+                  'Маг: подсмотреть скрытую карту дилера',
                   'Справедливость: при проигрыше теряешь на 5 HP меньше (мин. -5)',
-                  'Колесо: заменить карты (одноразовое)',
+                  'Колесо: заменить карты (один раз за локацию)',
                   'Шут: случайный эффект из 7 вариантов',
-                  'Повешенный: поражение → ничья (одноразовое)',
+                  'Повешенный: поражение считается за ничью (один раз за локацию)',
                   'Луна: следующая ставка ×2',
                 ]}
               />
-
               <Section
                 title="Риск и награда"
                 lines={[
-                'Ставка ≥50% HP: при победе +5 к макс. HP',
-                'Ставка ≤20% HP (если HP >50%): 2 проигрыша подряд = -5 к макс. HP',
-                'Средние ставки: без штрафов и бонусов',
+                  'Ставка ≥80% HP (ALL-IN): при победе +20 к макс. HP',
+                  'Ставка 50–80% HP: при победе +10 к макс. HP',
+                  'Ставка 30–50% HP: при победе +5 к макс. HP',
+                  'Ставка ≤20% HP (если HP >50%): 2 проигрыша подряд = -10 макс. HP (-15 если maxHp > 100)',
+                  'Средние ставки: без штрафов и бонусов',
                 ]}
               />
-              
               <button onClick={() => setModal('none')} style={{ width: '100%', padding: '12px', background: '#e74c3c', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', marginTop: '10px' }}>Закрыть</button>
             </div>
           </div>
         )}
       </div>
 
+      {showShop && (
+        <div style={overlay}>
+          <div style={{ background: '#16213e', padding: '40px', borderRadius: '15px', maxWidth: '600px', width: '90%' }}>
+            <h2 style={{ marginBottom: '10px', textAlign: 'center', color: '#f39c12' }}>🛒 Магазин скинов</h2>
+            <div style={{ textAlign: 'center', marginBottom: '20px', fontSize: '18px', color: '#f39c12' }}>💰 Монеты: {coins}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px' }}>
+              {(['default', 'red', 'gold'] as const).map(id => {
+                const isOwned = ownedSkins.includes(id);
+                const isActive = activeSkin === id;
+                const names: Record<string, string> = { default: 'Стандарт', red: 'Красный', gold: 'Золотой' };
+                return (
+                  <div key={id} style={{ background: '#0f3460', padding: '20px', borderRadius: '10px', textAlign: 'center' }}>
+                    <img src={skinBacks[id]} alt={id}
+                      style={{ width: '60px', height: '90px', objectFit: 'cover', borderRadius: '6px', border: '2px solid #fff', margin: '0 auto 12px', display: 'block' }} />
+                    <div style={{ fontSize: '14px', marginBottom: '10px' }}>{names[id]}</div>
+                    {isOwned ? (
+                      isActive ? (
+                        <button disabled style={{ padding: '8px 16px', background: '#4CAF50', color: 'white', border: 'none', borderRadius: '6px' }}>Применён</button>
+                      ) : (
+                        <button onClick={() => applySkin(id)} style={{ padding: '8px 16px', background: '#3498db', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>Применить</button>
+                      )
+                    ) : (
+                      <button onClick={() => buySkin(id)} disabled={coins < 20}
+                        style={{ padding: '8px 16px', background: coins < 20 ? '#95a5a6' : '#f39c12', color: 'white', border: 'none', borderRadius: '6px', cursor: coins < 20 ? 'not-allowed' : 'pointer' }}>
+                        20
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <button onClick={() => setShowShop(false)} style={{ width: '100%', padding: '12px', background: '#e74c3c', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', marginTop: '20px' }}>Закрыть</button>
+          </div>
+        </div>
+      )}
+
       <button
-      onClick={handleLogoutClick}
-      style={{
-        position: 'absolute',
-        bottom: '20px',
-        right: '20px',
-        padding: '10px 20px',
-        background: '#e74c3c',
-        color: 'white',
-        border: 'none',
-        borderRadius: '8px',
-        cursor: 'pointer',
-        fontSize: '14px',
-        fontWeight: 'bold',
-        zIndex: 500,
-        boxShadow: '0 2px 8px rgba(0,0,0,0.3)'
-      }}
-    >
-      Выйти ({username})
-    </button>
+        onClick={handleLogoutClick}
+        style={{
+          position: 'absolute',
+          bottom: '20px',
+          right: '20px',
+          padding: '10px 20px',
+          background: '#e74c3c',
+          color: 'white',
+          border: 'none',
+          borderRadius: '8px',
+          cursor: 'pointer',
+          fontSize: '14px',
+          fontWeight: 'bold',
+          zIndex: 500,
+          boxShadow: '0 2px 8px rgba(0,0,0,0.3)'
+        }}
+      >
+        Выйти ({username})
+      </button>
 
       {/* Подтверждение выхода */}
       {showLogoutConfirm && (
@@ -946,7 +1019,7 @@ const cancelPerk = () => {
   );
 }
 
-// ========== ВСПОМОГАТЕЛЬНЫЕ ==========
+// Вспомогательные
 const buttonStyle: React.CSSProperties = { padding: '12px 24px', fontSize: '16px', background: '#0f3460', color: 'white', border: '2px solid #e94560', borderRadius: '8px', cursor: 'pointer', minWidth: '100px' };
 const navBtn = (c: string): React.CSSProperties => ({ padding: '10px 20px', background: c, color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' });
 const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 };
@@ -961,7 +1034,7 @@ const StatCell = ({ label, value, color = '#fff' }: { label: string; value: any;
 const Section = ({ title, lines }: { title: string; lines: string[] }) => (
   <div style={{ marginBottom: '15px' }}>
     <h3 style={{ color: '#3498db', marginBottom: '8px' }}>{title}</h3>
-    <ul style={{ margin: 0, paddingLeft: '20px', color: '#d0d0d0', lineHeight: '1.8',  listStyleType: 'none' }}>
+    <ul style={{ margin: 0, paddingLeft: '20px', color: '#d0d0d0', lineHeight: '1.8', listStyleType: 'none' }}>
       {lines.map((line, i) => (
         <li key={i} style={{ marginBottom: '4px' }}>{line}</li>
       ))}

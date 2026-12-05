@@ -40,7 +40,6 @@ export function TarotCard({ perk, width = 110, onClick }: Props) {
         background: '#0f3460',
       }}
     >
-      {/* Картинка занимает ВСЮ карту — без обрезки, т.к. пропорции совпадают */}
       {!imgError ? (
         <img
           src={`/tarot/${perk.id}.png`}
@@ -68,7 +67,6 @@ export function TarotCard({ perk, width = 110, onClick }: Props) {
             background: '#1a1a2e',
           }}
         >
-          {perk.icon}
         </div>
       )}
     </motion.div>

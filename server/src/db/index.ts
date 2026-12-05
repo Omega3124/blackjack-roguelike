@@ -14,7 +14,10 @@ db.exec(`
     username TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    show_logout_warning INTEGER NOT NULL DEFAULT 1
+    show_logout_warning INTEGER NOT NULL DEFAULT 1,
+    coins INTEGER NOT NULL DEFAULT 0,
+    owned_skins TEXT NOT NULL DEFAULT '["default"]',
+    active_skin TEXT NOT NULL DEFAULT 'default'
   );
 
   CREATE TABLE IF NOT EXISTS game_sessions (
@@ -55,5 +58,8 @@ try { db.exec(`ALTER TABLE runs ADD COLUMN used_perks TEXT NOT NULL DEFAULT '[]'
 try { db.exec(`ALTER TABLE runs ADD COLUMN fool_effect_id TEXT`); } catch {}
 try { db.exec(`ALTER TABLE runs ADD COLUMN moon_active INTEGER NOT NULL DEFAULT 0`); } catch {}
 try { db.exec(`ALTER TABLE runs ADD COLUMN max_floors INTEGER NOT NULL DEFAULT 999`); } catch {}
+try { db.exec(`ALTER TABLE users ADD COLUMN coins INTEGER NOT NULL DEFAULT 0`); } catch {}
+try { db.exec(`ALTER TABLE users ADD COLUMN owned_skins TEXT NOT NULL DEFAULT '["default"]'`); } catch {}
+try { db.exec(`ALTER TABLE users ADD COLUMN active_skin TEXT NOT NULL DEFAULT 'default'`); } catch {}
 
 export { db };
